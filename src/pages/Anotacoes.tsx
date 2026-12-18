@@ -1,21 +1,19 @@
-import { Layout } from '@/components/Layout';
-import { Button } from '@/components/ui/button';
-import { Plus } from 'lucide-react';
-import React, { useState } from 'react';
-import { useAuth } from '@/contexts/AuthContext';
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Layout } from "@/components/Layout";
+import { Button } from "@/components/ui/button";
+import { Plus, Trash2, Bold, Italic, Underline, List, ListChecks, Palette, Search } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useConfirmationDialog } from "@/components/ConfirmationDialog";
+import { useToast } from "@/hooks/use-toast";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { IconAction } from "@/components/app/RowActions";
+import { cn } from "@/lib/utils";
 import {
   criarAnotacao,
   listarAnotacoes,
   atualizarAnotacao,
   deletarAnotacao,
-  Anotacao as AnotacaoFirebase,
 } from "@/lib/firestore/anotacoes";
 
 interface Nota {
@@ -28,387 +26,473 @@ interface Nota {
 }
 
 const cores = [
-  '#18181b', // dark
-  '#27272a', // dark
-  '#3b3b3b', // dark
-  '#1e293b', // dark blue
-  '#334155', // dark blue
-  '#64748b', // gray blue
-  '#F9F871', // light yellow
-  '#A7F3D0', // light green
-  '#FCA5A5', // light red
-  '#BFDBFE', // light blue
-  '#FCD34D', // light gold
-  '#E9D5FF', // light purple
+  "#18181b", // dark
+  "#27272a", // dark
+  "#3b3b3b", // dark
+  "#1e293b", // dark blue
+  "#334155", // dark blue
+  "#64748b", // gray blue
+  "#F9F871", // light yellow
+  "#A7F3D0", // light green
+  "#FCA5A5", // light red
+  "#BFDBFE", // light blue
+  "#FCD34D", // light gold
+  "#E9D5FF", // light purple
 ];
 
+const PREFIXO_RASCUNHO = "rascunho-";
+type EstadoSalvamento = "salvo" | "pendente" | "salvando" | "erro";
+
+// Função para verificar se cor é clara
+function isCorClara(hex: string) {
+  hex = hex.replace("#", "");
+  const r = parseInt(hex.substring(0, 2), 16);
+  const g = parseInt(hex.substring(2, 4), 16);
+  const b = parseInt(hex.substring(4, 6), 16);
+  const luminancia = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminancia > 0.7;
+}
+
+function textoPuro(html: string) {
+  return (html || "")
+    .replace(/<(br|\/p|\/div|\/li)[^>]*>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const paraNota = (n: { id?: string; titulo: string; conteudo: string; cor: string; corTexto: string; tamanhoTexto: number }): Nota => ({
+  id: n.id!,
+  titulo: n.titulo,
+  conteudo: n.conteudo,
+  cor: n.cor,
+  corTexto: n.corTexto,
+  tamanhoTexto: n.tamanhoTexto,
+});
 
 export default function Anotacoes() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const { showConfirmation, ConfirmationDialogComponent } = useConfirmationDialog();
   const [notas, setNotas] = useState<Nota[]>([]);
-  const [modalAberto, setModalAberto] = useState(false);
-  const [titulo, setTitulo] = useState('');
-  const [conteudo, setConteudo] = useState('');
-  const [cor, setCor] = useState(cores[0]);
-  const [corTexto, setCorTexto] = useState('#ffffff');
-  const [tamanhoTexto, setTamanhoTexto] = useState(18);
-  // Novo estado para controlar anotação aberta
-  const [anotacaoAberta, setAnotacaoAberta] = useState<Nota | null>(null);
-  const [editando, setEditando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [selecionadaId, setSelecionadaId] = useState<string | null>(null);
+  const [busca, setBusca] = useState("");
+  const [estado, setEstado] = useState<EstadoSalvamento>("salvo");
 
-  React.useEffect(() => {
+  const temporizador = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const criando = useRef<Promise<string> | null>(null);
+  const idsReais = useRef(new Map<string, string>());
+
+  useEffect(() => {
     async function fetchNotas() {
       if (!user) {
         setNotas([]);
+        setCarregando(false);
         return;
       }
       const notasDb = await listarAnotacoes(user.uid);
-      setNotas(
-        notasDb
-          .filter(n => !!n.id)
-          .map(n => ({
-            id: n.id!,
-            titulo: n.titulo,
-            conteudo: n.conteudo,
-            cor: n.cor,
-            corTexto: n.corTexto,
-            tamanhoTexto: n.tamanhoTexto,
-          }))
-      );
+      const lista = notasDb.filter((n) => !!n.id).map(paraNota);
+      setNotas(lista);
+      setSelecionadaId((atual) => atual ?? lista[0]?.id ?? null);
+      setCarregando(false);
     }
     fetchNotas();
   }, [user]);
 
-  async function criarNota() {
-    if (!titulo && !conteudo || !user) return;
-    const novaNota = {
-      titulo,
-      conteudo,
-      cor,
-      corTexto,
-      tamanhoTexto,
-    };
-    await criarAnotacao(novaNota, user.uid);
-    // Após criar, recarrega as notas do Firestore para garantir consistência
-    const notasDb = await listarAnotacoes(user.uid);
-    setNotas(
-      notasDb
-        .filter(n => !!n.id)
-        .map(n => ({
-          id: n.id!,
-          titulo: n.titulo,
-          conteudo: n.conteudo,
-          cor: n.cor,
-          corTexto: n.corTexto,
-          tamanhoTexto: n.tamanhoTexto,
-        }))
-    );
-    setTitulo('');
-    setConteudo('');
-    setCor(cores[0]);
-    setCorTexto('#ffffff');
-    setTamanhoTexto(18);
-    setModalAberto(false);
-  }
+  // Ao sair da página, grava na hora o que ainda estiver aguardando
+  const pendente = useRef<Nota | null>(null);
+  const persistirRef = useRef<(nota: Nota) => Promise<void>>();
+  useEffect(
+    () => () => {
+      if (temporizador.current) clearTimeout(temporizador.current);
+      if (pendente.current) persistirRef.current?.(pendente.current);
+    },
+    [],
+  );
 
-  // Função para verificar se cor é clara
-  function isCorClara(hex: string) {
-    // Remove o # se existir
-    hex = hex.replace('#', '');
-    // Converte para RGB
-    const r = parseInt(hex.substring(0,2), 16);
-    const g = parseInt(hex.substring(2,4), 16);
-    const b = parseInt(hex.substring(4,6), 16);
-    // Calcula luminância
-    const luminancia = (0.299*r + 0.587*g + 0.114*b) / 255;
-    return luminancia > 0.7;
-  }
+  /** Chave estável do editor: não muda quando o rascunho ganha o id definitivo. */
+  const chaveEditor = (id: string) => {
+    for (const [rascunho, real] of idsReais.current) if (real === id) return rascunho;
+    return id;
+  };
+
+  const notaSelecionada = notas.find((n) => n.id === selecionadaId) ?? null;
+
+  const notasFiltradas = useMemo(() => {
+    const termo = busca.trim().toLowerCase();
+    if (!termo) return notas;
+    return notas.filter((n) => n.titulo.toLowerCase().includes(termo) || textoPuro(n.conteudo).toLowerCase().includes(termo));
+  }, [notas, busca]);
+
+  /** Grava a nota: cria no banco na primeira vez que tiver título ou texto; depois só atualiza. */
+  const persistir = async (nota: Nota) => {
+    if (!user) return;
+    if (pendente.current?.id === nota.id) pendente.current = null;
+    try {
+      setEstado("salvando");
+      const dados = {
+        titulo: nota.titulo,
+        conteudo: nota.conteudo,
+        cor: nota.cor,
+        corTexto: nota.corTexto,
+        tamanhoTexto: nota.tamanhoTexto,
+      };
+      if (nota.id.startsWith(PREFIXO_RASCUNHO)) {
+        const jaCriado = idsReais.current.get(nota.id);
+        if (jaCriado) {
+          await atualizarAnotacao(jaCriado, dados);
+        } else {
+          if (!nota.titulo && !nota.conteudo) {
+            setEstado("salvo");
+            return;
+          }
+          if (!criando.current) {
+            criando.current = criarAnotacao(dados, user.uid);
+          }
+          const novoId = await criando.current;
+          criando.current = null;
+          idsReais.current.set(nota.id, novoId);
+          setNotas((prev) => prev.map((n) => (n.id === nota.id ? { ...n, id: novoId } : n)));
+          setSelecionadaId((atual) => (atual === nota.id ? novoId : atual));
+        }
+      } else {
+        await atualizarAnotacao(nota.id, dados);
+      }
+      setEstado("salvo");
+    } catch (error) {
+      console.error("Erro ao salvar anotação:", error);
+      setEstado("erro");
+    }
+  };
+
+  persistirRef.current = persistir;
+
+  const alterarNota = (mudancas: Partial<Nota>) => {
+    if (!notaSelecionada) return;
+    const atualizada = { ...notaSelecionada, ...mudancas };
+    setNotas((prev) => prev.map((n) => (n.id === atualizada.id ? atualizada : n)));
+    setEstado("pendente");
+    pendente.current = atualizada;
+    if (temporizador.current) clearTimeout(temporizador.current);
+    temporizador.current = setTimeout(() => persistir(atualizada), 700);
+  };
+
+  const novaNota = () => {
+    const nota: Nota = {
+      id: `${PREFIXO_RASCUNHO}${Date.now()}`,
+      titulo: "",
+      conteudo: "",
+      cor: cores[0],
+      corTexto: "#ffffff",
+      tamanhoTexto: 18,
+    };
+    setNotas((prev) => [nota, ...prev]);
+    setSelecionadaId(nota.id);
+    setBusca("");
+    setEstado("salvo");
+  };
+
+  const excluirNota = () => {
+    if (!notaSelecionada) return;
+    const alvo = notaSelecionada;
+    showConfirmation(
+      "Excluir anotação",
+      `Tem certeza que deseja excluir "${alvo.titulo || "Sem título"}"? Esta ação não pode ser desfeita.`,
+      async () => {
+        try {
+          if (temporizador.current) clearTimeout(temporizador.current);
+          const idReal = alvo.id.startsWith(PREFIXO_RASCUNHO) ? idsReais.current.get(alvo.id) : alvo.id;
+          if (idReal) await deletarAnotacao(idReal);
+          const restantes = notas.filter((n) => n.id !== alvo.id);
+          setNotas(restantes);
+          setSelecionadaId(restantes[0]?.id ?? null);
+          setEstado("salvo");
+          toast({ title: "Anotação excluída" });
+        } catch (error) {
+          console.error("Erro ao excluir anotação:", error);
+          toast({ title: "Erro ao excluir anotação", variant: "destructive" });
+        }
+      },
+      { confirmText: "Excluir", cancelText: "Cancelar", variant: "destructive" },
+    );
+  };
+
+  const textoEstado =
+    estado === "salvando" ? "Salvando…" : estado === "pendente" ? "Alterações não salvas" : estado === "erro" ? "Erro ao salvar" : "Salvo automaticamente";
 
   return (
     <Layout>
-      <div className="p-6">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Minhas Anotações</h1>
-            <p className="text-muted-foreground">
-              Gerencie suas anotações
-            </p>
-          </div>
-      
-       
-       
-        <Dialog open={modalAberto} onOpenChange={setModalAberto}>
-          <DialogTrigger asChild>
-            <Button onClick={() => setModalAberto(true)}>
-                <Plus className="mr-2 h-4 w-4" />
+      <PageContent>
+        <PageHeader
+          title="Anotações"
+          subtitle={`${notas.filter((n) => !n.id.startsWith(PREFIXO_RASCUNHO) || n.titulo || n.conteudo).length} anotações`}
+          actions={
+            <Button onClick={novaNota}>
+              <Plus />
+              Nova anotação
+            </Button>
+          }
+        />
+
+        <div className="grid min-h-[560px] overflow-hidden rounded-lg border bg-card md:grid-cols-[300px_minmax(0,1fr)]">
+          {/* Lista */}
+          <aside aria-label="Lista de anotações" className="flex min-h-0 flex-col border-b md:border-b-0 md:border-r">
+            <div className="border-b p-3">
+              <label className="relative block">
+                <span className="sr-only">Buscar anotações</span>
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={busca}
+                  onChange={(e) => setBusca(e.target.value)}
+                  placeholder="Buscar anotações"
+                  className="h-9 w-full rounded-md border bg-card pl-8 pr-3 text-[13px] outline-none focus:border-primary-border focus:ring-1 focus:ring-primary-border"
+                />
+              </label>
+            </div>
+            <ul className="max-h-[260px] flex-1 overflow-y-auto md:max-h-none">
+              {carregando && <li className="px-4 py-6 text-center text-[13px] text-muted-foreground">Carregando…</li>}
+              {!carregando && notasFiltradas.length === 0 && (
+                <li className="px-4 py-6 text-center text-[13px] text-muted-foreground">
+                  {busca ? "Nenhuma anotação encontrada." : "Nenhuma anotação ainda."}
+                </li>
+              )}
+              {notasFiltradas.map((nota) => {
+                const ativa = nota.id === selecionadaId;
+                const resumo = textoPuro(nota.conteudo);
+                return (
+                  <li key={nota.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelecionadaId(nota.id)}
+                      aria-current={ativa ? "true" : undefined}
+                      className={cn(
+                        "flex w-full items-start gap-2.5 border-b border-l-[3px] border-b-divider border-l-transparent px-3 py-2.5 text-left transition-colors hover:bg-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        ativa && "border-l-primary-border bg-accent hover:bg-accent dark:bg-chip-amber/20 dark:hover:bg-chip-amber/20",
+                      )}
+                    >
+                      <span aria-hidden="true" className="mt-1 h-3 w-3 shrink-0 rounded-sm border border-black/10" style={{ background: nota.cor }} />
+                      <span className="min-w-0 flex-1">
+                        <span className={cn("block truncate text-[13px] font-semibold", !nota.titulo && "text-muted-foreground")}>
+                          {nota.titulo || "Sem título"}
+                        </span>
+                        <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{resumo || "Sem conteúdo"}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
+
+          {/* Editor */}
+          {notaSelecionada ? (
+            <section aria-label="Editor da anotação" className="flex min-w-0 flex-col">
+              <Editor
+                key={chaveEditor(notaSelecionada.id)}
+                nota={notaSelecionada}
+                onChange={alterarNota}
+                textoEstado={textoEstado}
+                estado={estado}
+                onExcluir={excluirNota}
+              />
+            </section>
+          ) : (
+            <div className="flex flex-col items-center justify-center gap-3 p-10 text-center">
+              <p className="text-sm font-semibold">Nenhuma anotação selecionada</p>
+              <p className="text-[13px] text-muted-foreground">Escolha uma anotação na lista ou crie uma nova.</p>
+              <Button variant="outline" onClick={novaNota}>
+                <Plus />
                 Nova anotação
               </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-3xl" aria-describedby="descricao-anotacao" onCloseAutoFocus={e => e.preventDefault()}>
-            <DialogHeader>
-              <DialogTitle>Criar anotação</DialogTitle>
-            </DialogHeader>
-            <p id="descricao-anotacao" className="sr-only">Preencha os campos para criar uma nova anotação.</p>
-            <input
-              className="w-full mb-2 p-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-100 border border-gray-300 dark:border-zinc-700 text-xl font-semibold outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Título"
-              value={titulo}
-              onChange={e => setTitulo(e.target.value)}
-            />
-            {/* Grupo: Cor de fundo */}
-            <div className="flex flex-col md:flex-row gap-2 items-center mb-2">
-              <span className="text-sm dark:text-zinc-100 mr-2">Cor de fundo:</span>
-              <div className="flex gap-2 items-center">
-                {cores.map(c => (
-                  <button
-                    key={c}
-                    style={{ background: c }}
-                    className={`w-8 h-8 rounded-full border-2 ${cor === c ? 'border-primary' : 'border-transparent'} transition-all duration-150`}
-                    onClick={() => {
-                      setCor(c);
-                      setCorTexto(isCorClara(c) ? '#222' : '#fff');
-                    }}
-                  />
-                ))}
-                                <input
-                  type="color"
-                  value={cor}
-                  onChange={e => {
-                    setCor(e.target.value);
-                    setCorTexto(isCorClara(e.target.value) ? '#222' : '#fff');
-                  }}
-                  className={`
-                        w-8 h-8 cursor-pointer
-                        border-2 transition-all
-                        ${cor === cores.find(c => c === cor)
-                          ? "border-transparent"
-                          : "border-primary"}
-                        color-circle
-                      `}
-                       style={{
-                                    background: 'conic-gradient(red, orange, yellow, green, cyan, blue, violet, red)',
-                                   
-                                  }}
-                  title="Escolher cor personalizada"
-                />
-              </div>
             </div>
-            {/* Grupo: Texto */}
-            <div className="flex flex-col md:flex-row gap-2 items-center mb-2">
-              <span className="text-sm dark:text-zinc-100 mr-2">Texto:</span>
-              <input
-                type="color"
-                value={corTexto}
-                onChange={e => setCorTexto(e.target.value)}
-                className="w-8 h-8 rounded-full border-2 border-zinc-300 dark:border-zinc-700 p-0 cursor-pointer bg-transparent color-circle"
-                title="Escolher cor da letra"
-              />
-              <span className="ml-2 text-sm dark:text-zinc-100">Tamanho:</span>
-              <input
-                type="number"
-                min={12}
-                max={40}
-                value={tamanhoTexto}
-                onChange={e => setTamanhoTexto(Number(e.target.value))}
-                className="w-16 p-1 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-                style={{ width: 60 }}
-              />
-            </div>
-            <RichTextEditor value={conteudo} onChange={setConteudo} corFundo={cor} corTexto={corTexto} tamanhoTexto={tamanhoTexto} />
-            <button
-              className="bg-primary hover:bg-primary/90 text-primary-foreground px-6 py-3 rounded-xl font-bold text-lg w-full mt-auto"
-              onClick={criarNota}
-            >Salvar</button>
-          </DialogContent>
-        </Dialog>   
-        </div>
-
-        {/* Lista de notas */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-          {notas.length === 0 && (
-            <div className="col-span-full text-center text-muted-foreground">Nenhuma anotação encontrada.</div>
           )}
-          {notas.map((nota) => (
-            <button
-              key={nota.id}
-              className="rounded-xl shadow-md p-4 flex flex-col text-left cursor-pointer hover:ring-2 hover:ring-primary/60 transition-all"
-              style={{ background: nota.cor, color: nota.corTexto, fontSize: nota.tamanhoTexto, maxHeight: 180, minHeight: 120, overflow: 'hidden' }}
-              onClick={() => {
-                setAnotacaoAberta(nota);
-                setEditando(false);
-              }}
-            >
-              <div className="font-bold text-lg mb-2" style={{ color: nota.corTexto, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{nota.titulo}</div>
-              <div
-                className="flex-1 prose prose-zinc dark:prose-invert max-w-none"
-                style={{ color: nota.corTexto, overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 4, WebkitBoxOrient: 'vertical' }}
-                dangerouslySetInnerHTML={{ __html: nota.conteudo }}
-              />
-            </button>
-          ))}
         </div>
-
-        {/* Modal de visualização/edição da anotação */}
-        <Dialog open={!!anotacaoAberta} onOpenChange={open => { if (!open) setAnotacaoAberta(null); }}>
-          <DialogContent className="max-w-2xl" onCloseAutoFocus={e => e.preventDefault()}>
-            {anotacaoAberta && !editando && (
-              <>
-                <DialogHeader>
-                  <DialogTitle>{anotacaoAberta.titulo}</DialogTitle>
-                </DialogHeader>
-                <div
-                  className="prose prose-zinc dark:prose-invert max-w-none mb-4"
-                  style={{
-                    color: anotacaoAberta.corTexto,
-                    background: anotacaoAberta.cor,
-                    fontSize: anotacaoAberta.tamanhoTexto,
-                    borderRadius: 12,
-                    padding: 16,
-                    maxHeight: '60vh',
-                    overflowY: 'auto',
-                  }}
-                  dangerouslySetInnerHTML={{ __html: anotacaoAberta.conteudo }}
-                />
-                <div className="flex gap-2 justify-end">
-                  <Button variant="outline" onClick={() => setEditando(true)}>Editar</Button>
-                  <Button variant="destructive" onClick={async () => {
-                    if (anotacaoAberta?.id) {
-                      await deletarAnotacao(anotacaoAberta.id);
-                      setNotas(notas.filter(n => n.id !== anotacaoAberta.id));
-                      setAnotacaoAberta(null);
-                    }
-                  }}>Excluir</Button>
-                </div>
-              </>
-            )}
-            {anotacaoAberta && editando && (
-              <>
-                <DialogHeader>
-                  <DialogTitle>Editar anotação</DialogTitle>
-                </DialogHeader>
-                <input
-                  className="w-full mb-2 p-3 rounded-xl bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-100 border border-gray-300 dark:border-zinc-700 text-xl font-semibold outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder="Título"
-                  value={anotacaoAberta.titulo}
-                  onChange={e => setAnotacaoAberta({ ...anotacaoAberta, titulo: e.target.value })}
-                />
-                <div className="flex flex-col md:flex-row gap-2 items-center mb-2">
-                  <span className="text-sm dark:text-zinc-100 mr-2">Cor de fundo:</span>
-                  <div className="flex gap-2 items-center">
-                    {cores.map(c => (
-                      <button
-                        key={c}
-                        style={{ background: c }}
-                        className={`w-8 h-8 rounded-full border-2 ${anotacaoAberta.cor === c ? 'border-primary' : 'border-transparent'} transition-all duration-150`}
-                        onClick={() => setAnotacaoAberta({ ...anotacaoAberta, cor: c })}
-                        type="button"
-                      />
-                    ))}
-                    <input
-                      type="color"
-                      value={anotacaoAberta.cor}
-                      onChange={e =>
-                        setAnotacaoAberta({ ...anotacaoAberta, cor: e.target.value })
-                      }
-                      className={`
-                        w-8 h-8 cursor-pointer
-                        border-2 transition-all
-                        ${anotacaoAberta.cor === cores.find(c => c === anotacaoAberta.cor)
-                          ? "border-transparent"
-                          : "border-primary"}
-                        color-circle
-                      `}
-                     style={{background: 'conic-gradient(red, orange, yellow, green, cyan, blue, violet, red)'}}
-                      title="Escolher cor personalizada"
-                    />
-
-                  </div>
-                </div>
-                <div className="flex flex-col md:flex-row gap-2 items-center mb-2">
-                  <span className="text-sm dark:text-zinc-100 mr-2">Texto:</span>
-                  <input
-                    type="color"
-                    value={anotacaoAberta.corTexto}
-                    onChange={e => setAnotacaoAberta({ ...anotacaoAberta, corTexto: e.target.value })}
-                    className={`w-8 h-8 rounded-full border-2 border-zinc-300 dark:border-zinc-700 p-0 cursor-pointer bg-transparent color-circle`}
-                    title="Escolher cor da letra"
-                  />
-                  <span className="ml-2 text-sm dark:text-zinc-100">Tamanho:</span>
-                  <input
-                    type="number"
-                    min={12}
-                    max={40}
-                    value={anotacaoAberta.tamanhoTexto}
-                    onChange={e => setAnotacaoAberta({ ...anotacaoAberta, tamanhoTexto: Number(e.target.value) })}
-                    className="w-16 p-1 rounded border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100"
-                    style={{ width: 60 }}
-                  />
-                </div>
-                <RichTextEditor value={anotacaoAberta.conteudo} onChange={v => setAnotacaoAberta({ ...anotacaoAberta, conteudo: v })} corFundo={anotacaoAberta.cor} corTexto={anotacaoAberta.corTexto} tamanhoTexto={anotacaoAberta.tamanhoTexto} />
-                <div className="flex gap-2 justify-end mt-2">
-                  <Button variant="outline" onClick={() => setEditando(false)}>Cancelar</Button>
-                  <Button onClick={async () => {
-                    if (anotacaoAberta?.id) {
-                      await atualizarAnotacao(anotacaoAberta.id, {
-                        titulo: anotacaoAberta.titulo,
-                        conteudo: anotacaoAberta.conteudo,
-                        cor: anotacaoAberta.cor,
-                        corTexto: anotacaoAberta.corTexto,
-                        tamanhoTexto: anotacaoAberta.tamanhoTexto,
-                      });
-                      // Atualiza lista local
-                      setNotas(notas.map(n => n.id === anotacaoAberta.id ? { ...n, ...anotacaoAberta } : n));
-                      setEditando(false);
-                    }
-                  }}>Salvar</Button>
-                </div>
-              </>
-            )}
-          </DialogContent>
-        </Dialog>
-        </div>
+      </PageContent>
+      {ConfirmationDialogComponent}
     </Layout>
   );
 }
 
-// Editor de texto rico simples estilo Notion
-function RichTextEditor({ value, onChange, corFundo, corTexto, tamanhoTexto }: { value: string; onChange: (v: string) => void; corFundo: string; corTexto: string; tamanhoTexto: number }) {
-  const editorRef = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    if (editorRef.current && value && editorRef.current.innerHTML !== value) {
-      editorRef.current.innerHTML = value;
-    }
-  }, [value]);
+function BotaoFerramenta({
+  rotulo,
+  onClick,
+  children,
+}: {
+  rotulo: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={rotulo}
+      aria-label={rotulo}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Editor({
+  nota,
+  onChange,
+  textoEstado,
+  estado,
+  onExcluir,
+}: {
+  nota: Nota;
+  onChange: (mudancas: Partial<Nota>) => void;
+  textoEstado: string;
+  estado: EstadoSalvamento;
+  onExcluir: () => void;
+}) {
+  const editorRef = useRef<HTMLDivElement>(null);
+
+  // Conteúdo inicial: o editor é recriado ao trocar de anotação
+  useEffect(() => {
+    if (editorRef.current) editorRef.current.innerHTML = nota.conteudo || "";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function exec(command: string, value?: string) {
-    document.execCommand(command, false, value);
     editorRef.current?.focus();
+    document.execCommand(command, false, value);
+    if (editorRef.current) onChange({ conteudo: editorRef.current.innerHTML });
   }
 
-  // Permite aplicar cor/tamanho apenas ao texto selecionado
-  function applyStyleToSelection(style: 'color' | 'fontSize', value: string) {
-    document.execCommand(style === 'color' ? 'foreColor' : 'fontSize', false, value);
-  }
+  const corPersonalizada = !cores.includes(nota.cor);
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex gap-2 mb-2">
-        <button type="button" onClick={() => exec('bold')} className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 font-bold hover:bg-zinc-200 dark:hover:bg-zinc-700">B</button>
-        <button type="button" onClick={() => exec('italic')} className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 italic hover:bg-zinc-200 dark:hover:bg-zinc-700">I</button>
-        <button type="button" onClick={() => exec('underline')} className="px-2 py-1 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 underline hover:bg-zinc-200 dark:hover:bg-zinc-700">U</button>
+    <>
+      {/* Barra de ferramentas */}
+      <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
+        <BotaoFerramenta rotulo="Negrito" onClick={() => exec("bold")}>
+          <Bold className="h-4 w-4" />
+        </BotaoFerramenta>
+        <BotaoFerramenta rotulo="Itálico" onClick={() => exec("italic")}>
+          <Italic className="h-4 w-4" />
+        </BotaoFerramenta>
+        <BotaoFerramenta rotulo="Sublinhado" onClick={() => exec("underline")}>
+          <Underline className="h-4 w-4" />
+        </BotaoFerramenta>
+        <BotaoFerramenta rotulo="Lista" onClick={() => exec("insertUnorderedList")}>
+          <List className="h-4 w-4" />
+        </BotaoFerramenta>
+        <BotaoFerramenta rotulo="Checklist" onClick={() => exec("insertText", "☐ ")}>
+          <ListChecks className="h-4 w-4" />
+        </BotaoFerramenta>
+
+        <span aria-hidden="true" className="mx-1 h-5 w-px bg-border" />
+
+        <Popover>
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Palette className="h-4 w-4" />
+              Cor
+              <span aria-hidden="true" className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ background: nota.cor }} />
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-auto bg-card p-3">
+            <p className="mb-2 text-xs font-semibold text-muted-foreground">Cor de fundo</p>
+            <div className="grid grid-cols-7 gap-2">
+              {cores.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`Fundo ${c}`}
+                  aria-pressed={nota.cor === c}
+                  style={{ background: c }}
+                  className={cn(
+                    "h-7 w-7 rounded-full border-2 transition-all",
+                    nota.cor === c ? "border-primary-border ring-2 ring-primary/40" : "border-black/10",
+                  )}
+                  onClick={() => onChange({ cor: c, corTexto: isCorClara(c) ? "#222" : "#fff" })}
+                />
+              ))}
+              <label
+                title="Escolher cor personalizada"
+                className={cn("relative h-7 w-7 cursor-pointer overflow-hidden rounded-full border-2", corPersonalizada ? "border-primary-border" : "border-black/10")}
+                style={{ background: "conic-gradient(red, orange, yellow, green, cyan, blue, violet, red)" }}
+              >
+                <span className="sr-only">Cor personalizada</span>
+                <input
+                  type="color"
+                  value={nota.cor}
+                  onChange={(e) => onChange({ cor: e.target.value, corTexto: isCorClara(e.target.value) ? "#222" : "#fff" })}
+                  className="absolute inset-0 cursor-pointer opacity-0"
+                />
+              </label>
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        <label className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-accent" title="Cor da letra">
+          Texto
+          <input
+            type="color"
+            value={nota.corTexto.length === 4 ? `#${nota.corTexto.slice(1).split("").map((c) => c + c).join("")}` : nota.corTexto}
+            onChange={(e) => onChange({ corTexto: e.target.value })}
+            className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+            aria-label="Cor da letra"
+          />
+        </label>
+
+        <label className="inline-flex h-8 items-center gap-1.5 px-2 text-[13px] text-muted-foreground">
+          Tamanho
+          <input
+            type="number"
+            min={12}
+            max={40}
+            value={nota.tamanhoTexto}
+            onChange={(e) => onChange({ tamanhoTexto: Number(e.target.value) })}
+            className="h-7 w-14 rounded-md border bg-card px-1.5 text-[13px] tabular-nums text-foreground outline-none focus:border-primary-border focus:ring-1 focus:ring-primary-border"
+          />
+        </label>
+
+        <div className="ml-auto flex items-center gap-2">
+          <span
+            aria-live="polite"
+            className={cn("text-xs", estado === "erro" ? "font-semibold text-danger" : "text-muted-foreground")}
+          >
+            {textoEstado}
+          </span>
+          <IconAction icon={Trash2} label="Excluir anotação" tom="perigo" onClick={onExcluir} />
+        </div>
       </div>
-      <div
-        ref={editorRef}
-        className="border rounded-xl p-4 min-h-[180px] mb-2 outline-none focus:ring-2 focus:ring-blue-500"
-        contentEditable
-        suppressContentEditableWarning
-        dir="ltr"
-        onInput={e => {
-          const html = (e.target as HTMLDivElement).innerHTML;
-          onChange(html);
-        }}
-        style={{ fontFamily: 'inherit', fontSize: tamanhoTexto, maxHeight: 260, overflowY: 'auto', direction: 'ltr', background: corFundo, color: corTexto }}
-      />
-    </div>
+
+      <div className="flex flex-1 flex-col gap-3 p-5">
+        <input
+          value={nota.titulo}
+          onChange={(e) => onChange({ titulo: e.target.value })}
+          placeholder="Título da anotação"
+          aria-label="Título"
+          className="w-full bg-transparent text-2xl font-bold tracking-tight outline-none placeholder:text-muted-foreground/60"
+        />
+        <div
+          ref={editorRef}
+          role="textbox"
+          aria-multiline="true"
+          aria-label="Conteúdo da anotação"
+          className="prose prose-zinc min-h-[360px] [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6 max-w-none flex-1 overflow-y-auto rounded-lg p-5 outline-none focus:ring-2 focus:ring-primary-border/60"
+          contentEditable
+          suppressContentEditableWarning
+          dir="ltr"
+          onInput={(e) => onChange({ conteudo: (e.target as HTMLDivElement).innerHTML })}
+          style={{ fontFamily: "inherit", fontSize: nota.tamanhoTexto, background: nota.cor, color: nota.corTexto, direction: "ltr" }}
+        />
+      </div>
+    </>
   );
 }

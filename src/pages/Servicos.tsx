@@ -8,7 +8,7 @@ import { useConfirmationDialog } from "@/components/ConfirmationDialog";
 import { Servico } from "@/types/crm";
 import {
   Plus,
-  Edit,
+  Pencil,
   Trash2,
   Receipt, // <-- Ícone novo sugerido
 } from "lucide-react";
@@ -30,20 +30,18 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
-import { NotificationButton } from "@/components/NotificationButton";
-import { NotificationPanel } from "@/components/NotificationPanel";
+import { useNavigate } from "react-router-dom";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { StatStrip } from "@/components/app/StatStrip";
+import { StatusChip } from "@/components/app/StatusChip";
+import { DueDate } from "@/components/app/DueDate";
+import { ClienteCell, EmptyRow, ListCard, ListScroll, Td, Th, Tr } from "@/components/app/ListTable";
+import { IconAction, RowActions } from "@/components/app/RowActions";
+import { useFiltroDaRota } from "@/hooks/useFiltroDaRota";
+import { diasAte } from "@/lib/prazo";
 import { useServicos } from "@/hooks/useServicos";
-import { formatarDataBR, matchesClienteSearch } from "@/lib/utils";
+import { formatarDataBR, formatarMoeda, matchesClienteSearch } from "@/lib/utils";
 import { usePagination } from "@/hooks/usePagination";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-  PaginationEllipsis,
-} from "@/components/ui/pagination";
 import { useUsuarios } from "@/hooks/useUsuarios";
 import { FiltersBar } from "@/components/FiltersBar";
 import { SelectClienteComBusca } from "@/components/SelectClienteComBusca";
@@ -83,7 +81,8 @@ export default function ServicosPage() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Servico | null>(null);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [filtroAba, setFiltroAba] = useState<"todos" | "pendentes" | "pagos">("todos");
+  const navigate = useNavigate();
   const { toast } = useToast();
 
   const servicosNormalizados = servicosRaw;
@@ -400,7 +399,7 @@ export default function ServicosPage() {
     );
   };
 
-  const filteredItems = useMemo(() => {
+  const servicosFiltradosBase = useMemo(() => {
     const parseDate = (dateStr?: string) => {
       if (!dateStr) return null;
       const [y, m, d] = dateStr.split("-");
@@ -434,6 +433,14 @@ export default function ServicosPage() {
     filtroDataInicio,
     filtroDataFim,
   ]);
+
+  const filteredItems = useMemo(() => {
+    if (filtroAba === "todos") return servicosFiltradosBase;
+    return servicosFiltradosBase.filter((s) => {
+      const pago = financeiros.some((f) => f.servicoId === s.id && f.status === "Pago");
+      return filtroAba === "pagos" ? pago : !pago;
+    });
+  }, [servicosFiltradosBase, filtroAba, financeiros]);
 
   const itemsOrdenados = useMemo(() => {
     const items = [...filteredItems];
@@ -485,302 +492,371 @@ export default function ServicosPage() {
     { recebidas: 0, aReceber: 0 },
   );
 
+  const statusDoServico = (item: Servico): "Pago" | "Pendente" | "Vencido" => {
+    const financeiro = financeiros.find((f) => f.servicoId === item.id);
+    if (financeiro) return financeiro.status;
+    const dias = diasAte(item.dataVencimento);
+    return dias !== null && dias < 0 ? "Vencido" : "Pendente";
+  };
+
+  useFiltroDaRota((filtro) => {
+    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
+  });
+
+  const contagemAbas = useMemo(() => {
+    let pagos = 0;
+    servicosFiltradosBase.forEach((s) => {
+      if (financeiros.some((f) => f.servicoId === s.id && f.status === "Pago")) pagos += 1;
+    });
+    return { todos: servicosFiltradosBase.length, pagos, pendentes: servicosFiltradosBase.length - pagos };
+  }, [servicosFiltradosBase, financeiros]);
+
+  const semNota = filteredItems.filter((s) => !s.nfe && !s.nfce).length;
+  const qtdPagos = filteredItems.filter((s) => financeiros.some((f) => f.servicoId === s.id && f.status === "Pago")).length;
+  const totalValor = filteredItems.reduce((acc, s) => acc + (Number(s.valorMensalidade) || 0), 0);
+
+  const celulaNota = (item: Servico, tipo: "nfe" | "nfce") => {
+    const emitida = tipo === "nfe" ? item.nfe : item.nfce;
+    const datas = tipo === "nfe" ? item.nfeDatas : item.nfceDatas;
+    const nome = tipo === "nfe" ? "NF-e" : "NFC-e";
+    return emitida ? (
+      <button
+        type="button"
+        onClick={() => handleOpenNfeModal(item)}
+        title={`Editar ${nome}`}
+        className="rounded bg-chip-blue px-2 py-0.5 text-xs font-semibold text-chip-blue-fg hover:opacity-80"
+      >
+        {formatarPeriodoDatas(datas)}
+      </button>
+    ) : (
+      <button
+        type="button"
+        onClick={() => handleOpenNfeModal(item)}
+        className="inline-flex items-center gap-1 text-[13px] font-semibold text-link"
+        aria-label={`Anexar ${nome} de ${item.clienteNome}`}
+      >
+        <Plus className="h-3.5 w-3.5" />
+        <span className="underline underline-offset-2">Anexar</span>
+      </button>
+    );
+  };
+
   return (
     <Layout>
-      <div className="p-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Serviços</h1>
-            <p className="text-muted-foreground">
-              Gerencie pagamentos e mensalidades de serviços
-            </p>
-          </div>
-          <div className="flex gap-2 items-end">
-            <Dialog
-              open={isDialogOpen}
-              onOpenChange={(open) => {
-                setIsDialogOpen(open);
-                if (!open) resetForm();
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Novo Registro
-                </Button>
-              </DialogTrigger>
-              <DialogContent
-                className="max-w-2xl max-h-[90vh] overflow-y-auto"
-                onCloseAutoFocus={(e) => e.preventDefault()}
+      <PageContent>
+        <PageHeader
+          title="Serviços"
+          subtitle="Serviços avulsos cobrados dos clientes"
+          actions={
+              <Dialog
+                open={isDialogOpen}
+                onOpenChange={(open) => {
+                  setIsDialogOpen(open);
+                  if (!open) resetForm();
+                }}
               >
-                <DialogHeader>
-                  <DialogTitle>
-                    {editingItem ? "Editar" : "Novo"} Registro de Serviço
-                  </DialogTitle>
-                </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="clienteId">Cliente</Label>
-                    <SelectClienteComBusca
-                      clientes={clientesDisponiveisFormulario}
-                      value={formData.clienteId}
-                      onValueChange={(value) => {
-                        const clienteSelecionado = clientes.find(
-                          (c) => c.id === value,
-                        );
-                        const financeiroDoCliente = financeiros.find(
-                          (f) => f.clienteId === value && !f.servicoId,
-                        );
-                        setFormData({
-                          ...formData,
-                          clienteId: value,
-                          responsavel: clienteSelecionado?.responsavel || "",
-                          dataVencimento:
-                            financeiroDoCliente?.dataVencimento ||
-                            formData.dataVencimento,
-                        });
-                      }}
-                      placeholder="Selecione um cliente"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="responsavel">Responsável</Label>
-                    <Select
-                      value={formData.responsavel}
-                      onValueChange={(value) =>
-                        setFormData({ ...formData, responsavel: value })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Selecione o responsável" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {responsaveisDisponiveis.map((responsavel, index) => (
-                          <SelectItem
-                            key={`responsavel-${index}-${responsavel}`}
-                            value={responsavel}
-                          >
-                            {responsavel}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="descricao">Descrição do Serviço</Label>
-                    <Input
-                      id="descricao"
-                      type="text"
-                      placeholder="Ex: Manutenção de site..."
-                      value={formData.descricao}
-                      onChange={(e) =>
-                        setFormData({ ...formData, descricao: e.target.value })
-                      }
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
+                <DialogTrigger asChild>
+                  <Button>
+                    <Plus />
+                    Novo serviço
+                  </Button>
+                </DialogTrigger>
+                <DialogContent
+                  className="max-w-2xl max-h-[90vh] overflow-y-auto"
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  <DialogHeader>
+                    <DialogTitle>
+                      {editingItem ? "Editar serviço" : "Novo serviço"}
+                    </DialogTitle>
+                  </DialogHeader>
+                  <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="space-y-2">
-                      <Label htmlFor="dataVencimento">Data de Vencimento</Label>
-                      <Input
-                        id="dataVencimento"
-                        type="date"
-                        value={dataVencimentoTravada || formData.dataVencimento}
-                        onChange={(e) =>
+                      <Label htmlFor="clienteId">Cliente</Label>
+                      <SelectClienteComBusca
+                        clientes={clientesDisponiveisFormulario}
+                        value={formData.clienteId}
+                        onValueChange={(value) => {
+                          const clienteSelecionado = clientes.find(
+                            (c) => c.id === value,
+                          );
+                          const financeiroDoCliente = financeiros.find(
+                            (f) => f.clienteId === value && !f.servicoId,
+                          );
                           setFormData({
                             ...formData,
-                            dataVencimento: e.target.value,
-                          })
-                        }
-                        disabled={!!dataVencimentoTravada}
-                        required
+                            clienteId: value,
+                            responsavel: clienteSelecionado?.responsavel || "",
+                            dataVencimento:
+                              financeiroDoCliente?.dataVencimento ||
+                              formData.dataVencimento,
+                          });
+                        }}
+                        placeholder="Selecione um cliente"
                       />
-                      {dataVencimentoTravada && (
-                        <p className="text-xs text-muted-foreground">
-                          Data sincronizada automaticamente com o financeiro
-                          relacionado.
-                        </p>
-                      )}
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="valorMensalidade">
-                        Valor da Mensalidade
+                      <Label htmlFor="responsavel">Responsável</Label>
+                      <Select
+                        value={formData.responsavel}
+                        onValueChange={(value) =>
+                          setFormData({ ...formData, responsavel: value })
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Selecione o responsável" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {responsaveisDisponiveis.map((responsavel, index) => (
+                            <SelectItem
+                              key={`responsavel-${index}-${responsavel}`}
+                              value={responsavel}
+                            >
+                              {responsavel}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="descricao">Descrição do Serviço</Label>
+                      <Input
+                        id="descricao"
+                        type="text"
+                        placeholder="Ex: Manutenção de site..."
+                        value={formData.descricao}
+                        onChange={(e) =>
+                          setFormData({ ...formData, descricao: e.target.value })
+                        }
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="dataVencimento">Data de Vencimento</Label>
+                        <Input
+                          id="dataVencimento"
+                          type="date"
+                          value={dataVencimentoTravada || formData.dataVencimento}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              dataVencimento: e.target.value,
+                            })
+                          }
+                          disabled={!!dataVencimentoTravada}
+                          required
+                        />
+                        {dataVencimentoTravada && (
+                          <p className="text-xs text-muted-foreground">
+                            Data sincronizada automaticamente com o financeiro
+                            relacionado.
+                          </p>
+                        )}
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="valorMensalidade">
+                          Valor da Mensalidade
+                        </Label>
+                        <Input
+                          id="valorMensalidade"
+                          type="number"
+                          step="0.01"
+                          value={formData.valorMensalidade}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              valorMensalidade: e.target.value,
+                            })
+                          }
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-4 rounded-md border bg-subtle p-4">
+                      <Label className="text-base font-semibold">
+                        Emissão de Notas Fiscais
                       </Label>
-                      <Input
-                        id="valorMensalidade"
-                        type="number"
-                        step="0.01"
-                        value={formData.valorMensalidade}
+                      <div className="space-y-3">
+                        <div className="flex items-center space-x-2">
+                          <Checkbox
+                            id="nfe"
+                            checked={formData.nfe}
+                            onCheckedChange={(c) =>
+                              setFormData({ ...formData, nfe: !!c })
+                            }
+                          />
+                          <Label
+                            htmlFor="nfe"
+                            className="cursor-pointer font-semibold"
+                          >
+                            NF-e Emitida
+                          </Label>
+                        </div>
+                        {formData.nfe && (
+                          <div className="flex items-center gap-2 pl-6">
+                            <div className="w-full space-y-1">
+                              <Label className="text-xs text-muted-foreground">
+                                Data Inicial
+                              </Label>
+                              <Input
+                                type="date"
+                                value={formData.nfeInicio}
+                                onChange={(e) =>
+                                  setFormData({
+                                    ...formData,
+                                    nfeInicio: e.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="w-full space-y-1">
+                              <Label className="text-xs text-muted-foreground">
+                                Data Final (Opcional)
+                              </Label>
+                              <Input
+                                type="date"
+                                value={formData.nfeFim}
+                                onChange={(e) =>
+                                  setFormData({
+                                    ...formData,
+                                    nfeFim: e.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <div className="space-y-3 pt-2 border-t border-border/50">
+                        <div className="flex items-center space-x-2">
+                          <Checkbox
+                            id="nfce"
+                            checked={formData.nfce}
+                            onCheckedChange={(c) =>
+                              setFormData({ ...formData, nfce: !!c })
+                            }
+                          />
+                          <Label
+                            htmlFor="nfce"
+                            className="cursor-pointer font-semibold"
+                          >
+                            NFC-e Emitida
+                          </Label>
+                        </div>
+                        {formData.nfce && (
+                          <div className="flex items-center gap-2 pl-6">
+                            <div className="w-full space-y-1">
+                              <Label className="text-xs text-muted-foreground">
+                                Data Inicial
+                              </Label>
+                              <Input
+                                type="date"
+                                value={formData.nfceInicio}
+                                onChange={(e) =>
+                                  setFormData({
+                                    ...formData,
+                                    nfceInicio: e.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                            <div className="w-full space-y-1">
+                              <Label className="text-xs text-muted-foreground">
+                                Data Final (Opcional)
+                              </Label>
+                              <Input
+                                type="date"
+                                value={formData.nfceFim}
+                                onChange={(e) =>
+                                  setFormData({
+                                    ...formData,
+                                    nfceFim: e.target.value,
+                                  })
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label htmlFor="observacoes">Observações</Label>
+                      <Textarea
+                        id="observacoes"
+                        value={formData.observacoes}
                         onChange={(e) =>
                           setFormData({
                             ...formData,
-                            valorMensalidade: e.target.value,
+                            observacoes: e.target.value,
                           })
                         }
-                        required
+                        rows={3}
                       />
                     </div>
-                  </div>
-
-                  <div className="space-y-4 p-4 border rounded-md bg-muted/30">
-                    <Label className="text-base font-semibold">
-                      Emissão de Notas Fiscais
-                    </Label>
-                    <div className="space-y-3">
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id="nfe"
-                          checked={formData.nfe}
-                          onCheckedChange={(c) =>
-                            setFormData({ ...formData, nfe: !!c })
-                          }
-                        />
-                        <Label
-                          htmlFor="nfe"
-                          className="cursor-pointer font-medium text-blue-600 dark:text-blue-400"
-                        >
-                          NF-e Emitida
-                        </Label>
-                      </div>
-                      {formData.nfe && (
-                        <div className="flex items-center gap-2 pl-6">
-                          <div className="w-full space-y-1">
-                            <Label className="text-xs text-muted-foreground">
-                              Data Inicial
-                            </Label>
-                            <Input
-                              type="date"
-                              value={formData.nfeInicio}
-                              onChange={(e) =>
-                                setFormData({
-                                  ...formData,
-                                  nfeInicio: e.target.value,
-                                })
-                              }
-                            />
-                          </div>
-                          <div className="w-full space-y-1">
-                            <Label className="text-xs text-muted-foreground">
-                              Data Final (Opcional)
-                            </Label>
-                            <Input
-                              type="date"
-                              value={formData.nfeFim}
-                              onChange={(e) =>
-                                setFormData({
-                                  ...formData,
-                                  nfeFim: e.target.value,
-                                })
-                              }
-                            />
-                          </div>
-                        </div>
-                      )}
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsDialogOpen(false)}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button type="submit">Salvar</Button>
                     </div>
-                    <div className="space-y-3 pt-2 border-t border-border/50">
-                      <div className="flex items-center space-x-2">
-                        <Checkbox
-                          id="nfce"
-                          checked={formData.nfce}
-                          onCheckedChange={(c) =>
-                            setFormData({ ...formData, nfce: !!c })
-                          }
-                        />
-                        <Label
-                          htmlFor="nfce"
-                          className="cursor-pointer font-medium text-purple-600 dark:text-purple-400"
-                        >
-                          NFC-e Emitida
-                        </Label>
-                      </div>
-                      {formData.nfce && (
-                        <div className="flex items-center gap-2 pl-6">
-                          <div className="w-full space-y-1">
-                            <Label className="text-xs text-muted-foreground">
-                              Data Inicial
-                            </Label>
-                            <Input
-                              type="date"
-                              value={formData.nfceInicio}
-                              onChange={(e) =>
-                                setFormData({
-                                  ...formData,
-                                  nfceInicio: e.target.value,
-                                })
-                              }
-                            />
-                          </div>
-                          <div className="w-full space-y-1">
-                            <Label className="text-xs text-muted-foreground">
-                              Data Final (Opcional)
-                            </Label>
-                            <Input
-                              type="date"
-                              value={formData.nfceFim}
-                              onChange={(e) =>
-                                setFormData({
-                                  ...formData,
-                                  nfceFim: e.target.value,
-                                })
-                              }
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  </form>
+                </DialogContent>
+              </Dialog>
+          }
+        />
 
-                  <div className="space-y-2">
-                    <Label htmlFor="observacoes">Observações</Label>
-                    <Textarea
-                      id="observacoes"
-                      value={formData.observacoes}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          observacoes: e.target.value,
-                        })
-                      }
-                      rows={3}
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setIsDialogOpen(false)}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button type="submit">Salvar</Button>
-                  </div>
-                </form>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </div>
+        <StatStrip
+          items={[
+            {
+              label: "Recebido",
+              value: formatarMoeda(totaisMensalidades.recebidas),
+              tom: "positivo",
+              sub: `${qtdPagos} ${qtdPagos === 1 ? "serviço" : "serviços"}`,
+            },
+            {
+              label: "A receber",
+              value: formatarMoeda(totaisMensalidades.aReceber),
+              tom: "atencao",
+              sub: `${filteredItems.length - qtdPagos} ${filteredItems.length - qtdPagos === 1 ? "serviço" : "serviços"}`,
+            },
+            { label: "Sem nota anexada", value: semNota, sub: "NF-e ou NFC-e" },
+          ]}
+        />
 
         <FiltersBar
+          tabs={[
+            { value: "todos", label: "Todos", count: contagemAbas.todos },
+            { value: "pendentes", label: "Pendentes", count: contagemAbas.pendentes },
+            { value: "pagos", label: "Pagos", count: contagemAbas.pagos },
+          ]}
+          tabsValue={filtroAba}
+          onTabsChange={(v) => setFiltroAba(v as typeof filtroAba)}
           searchTerm={searchTerm}
           onSearchTermChange={setSearchTerm}
-          searchPlaceholder="Buscar por cliente..."
+          searchPlaceholder="Cliente ou CNPJ"
           responsavelOptions={responsaveisDisponiveis}
           responsavelValue={searchResponsavel}
           onResponsavelChange={setSearchResponsavel}
-          dateStartLabel="Data Vencimento Início"
-          dateEndLabel="Data Vencimento Fim"
+          dateLabel="Vencimento"
           dateStartValue={filtroDataInicio}
           dateEndValue={filtroDataFim}
           onDateStartChange={setFiltroDataInicio}
           onDateEndChange={setFiltroDataFim}
-          showStatus={false}
           orderValue={`${ordenacao.campo}-${ordenacao.direcao}`}
           orderOptions={[
-            { value: "clienteNome-asc", label: "Cliente (A-Z)" },
-            { value: "clienteNome-desc", label: "Cliente (Z-A)" },
-            { value: "dataVencimento-asc", label: "Vencimento (Mais recente)" },
-            { value: "dataVencimento-desc", label: "Vencimento (Mais antigo)" },
-            { value: "valorMensalidade-desc", label: "Valor (Maior)" },
-            { value: "valorMensalidade-asc", label: "Valor (Menor)" },
+            { value: "dataVencimento-asc", label: "Vencimento (mais próximo)" },
+            { value: "dataVencimento-desc", label: "Vencimento (mais distante)" },
+            { value: "clienteNome-asc", label: "Cliente (A–Z)" },
+            { value: "clienteNome-desc", label: "Cliente (Z–A)" },
+            { value: "valorMensalidade-desc", label: "Valor (maior)" },
+            { value: "valorMensalidade-asc", label: "Valor (menor)" },
           ]}
           onOrderChange={(value) => {
             const [campo, direcao] = value.split("-") as [
@@ -794,148 +870,111 @@ export default function ServicosPage() {
           onItemsPerPageChange={(value) => setItemsPerPage(Number(value))}
           showClear={
             !!(
+              searchTerm ||
               filtroDataInicio ||
               filtroDataFim ||
-              searchResponsavel !== "todos"
+              searchResponsavel !== "todos" ||
+              filtroAba !== "todos"
             )
           }
           onClear={() => {
+            setSearchTerm("");
             setFiltroDataInicio("");
             setFiltroDataFim("");
             setSearchResponsavel("todos");
+            setFiltroAba("todos");
           }}
         />
 
-        <div className="mb-4 rounded-lg bg-primary p-4 text-primary-foreground">
-          <p className="text-lg font-semibold">
-            Recebidas: R${" "}
-            {totaisMensalidades.recebidas.toLocaleString("pt-BR", {
-              minimumFractionDigits: 2,
-            })}
-          </p>
-          <p className="text-sm">
-            A receber: R${" "}
-            {totaisMensalidades.aReceber.toLocaleString("pt-BR", {
-              minimumFractionDigits: 2,
-            })}
-          </p>
-        </div>
-
-        <div className="rounded-md border">
-          <table className="w-full">
-            <thead className="bg-muted/50">
+        <ListCard>
+          <div className="border-b px-4 py-2.5 text-[13px] text-muted-foreground">
+            O pagamento de um serviço é registrado na mensalidade vinculada ao cliente.
+          </div>
+          <ListScroll>
+            <thead>
               <tr>
-                <th className="p-3 text-left text-sm font-medium">Cliente</th>
-                <th className="p-3 text-left text-sm font-medium">CNPJ</th>
-                <th className="p-3 text-left text-sm font-medium">
-                  Vencimento
-                </th>
-                <th className="p-3 text-left text-sm font-medium">Valor</th>
-                {/* <-- NOVO: Duas colunas separadas --> */}
-                <th className="p-3 text-left text-sm font-medium">NF-e</th>
-                <th className="p-3 text-left text-sm font-medium">NFC-e</th>
-                <th className="p-3 text-left text-sm font-medium">Ações</th>
+                <Th className="pl-4">Cliente</Th>
+                <Th>Vencimento</Th>
+                <Th align="right">Valor</Th>
+                <Th>NF-e</Th>
+                <Th>NFC-e</Th>
+                <Th>Status</Th>
+                <Th align="right"><span className="sr-only">Ações</span></Th>
               </tr>
             </thead>
             <tbody>
-              {paginatedItems.map((item) => (
-                <tr key={item.id} className="border-t">
-                  <td className="p-3">{item.clienteNome}</td>
-                  <td className="p-3">{item.clienteCNPJ}</td>
-                  <td className="p-3">{formatarDataBR(item.dataVencimento)}</td>
-                  <td className="p-3">
-                    R${" "}
-                    {item.valorMensalidade.toLocaleString("pt-BR", {
-                      minimumFractionDigits: 2,
-                    })}
-                  </td>
-
-                  {/* <-- NOVO: Coluna NF-e clicável --> */}
-                  <td className="p-3">
-                    <div
-                      onClick={() => handleOpenNfeModal(item)}
-                      className="cursor-pointer hover:opacity-75 transition-opacity"
-                    >
-                      {item.nfe ? (
-                        <span className="text-blue-600 dark:text-blue-400 font-medium bg-blue-100 dark:bg-blue-900/30 px-2 py-1 rounded text-xs whitespace-nowrap">
-                          {formatarPeriodoDatas(item.nfeDatas)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs border border-dashed border-muted-foreground/50 rounded px-2 py-1 whitespace-nowrap flex items-center w-fit gap-1">
-                          <Plus className="h-3 w-3" /> Adicionar
-                        </span>
-                      )}
-                    </div>
-                  </td>
-
-                  {/* <-- NOVO: Coluna NFC-e clicável --> */}
-                  <td className="p-3">
-                    <div
-                      onClick={() => handleOpenNfeModal(item)}
-                      className="cursor-pointer hover:opacity-75 transition-opacity"
-                    >
-                      {item.nfce ? (
-                        <span className="text-purple-600 dark:text-purple-400 font-medium bg-purple-100 dark:bg-purple-900/30 px-2 py-1 rounded text-xs whitespace-nowrap">
-                          {formatarPeriodoDatas(item.nfceDatas)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground text-xs border border-dashed border-muted-foreground/50 rounded px-2 py-1 whitespace-nowrap flex items-center w-fit gap-1">
-                          <Plus className="h-3 w-3" /> Adicionar
-                        </span>
-                      )}
-                    </div>
-                  </td>
-
-                  <td className="p-3">
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleEdit(item)}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDelete(item.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {paginatedItems.map((item) => {
+                const status = statusDoServico(item);
+                const temCobranca = financeiros.some((f) => f.servicoId === item.id);
+                return (
+                  <Tr key={item.id}>
+                    <Td className="pl-4">
+                      <ClienteCell
+                        nome={item.clienteNome}
+                        detalhe={[item.clienteCNPJ, item.descricao].filter(Boolean).join(" · ")}
+                      />
+                    </Td>
+                    <Td>
+                      <DueDate data={item.dataVencimento} resolvido={status === "Pago"} textoResolvido="pago" />
+                    </Td>
+                    <Td align="right" className="font-medium">
+                      {formatarMoeda(item.valorMensalidade)}
+                    </Td>
+                    <Td>{celulaNota(item, "nfe")}</Td>
+                    <Td>{celulaNota(item, "nfce")}</Td>
+                    <Td>
+                      <StatusChip>{status}</StatusChip>
+                    </Td>
+                    <Td>
+                      <RowActions>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mr-1.5"
+                          disabled={!temCobranca}
+                          title={
+                            !temCobranca
+                              ? "Este serviço não está vinculado a uma mensalidade"
+                              : "Abrir a mensalidade vinculada para dar baixa"
+                          }
+                          onClick={() => navigate("/financeiro", { state: { busca: item.clienteNome } })}
+                        >
+                          Ver cobrança
+                        </Button>
+                        <IconAction icon={Receipt} label="Notas fiscais" onClick={() => handleOpenNfeModal(item)} />
+                        <IconAction icon={Pencil} label="Editar" onClick={() => handleEdit(item)} />
+                        <IconAction icon={Trash2} label="Excluir" tom="perigo" onClick={() => handleDelete(item.id)} />
+                      </RowActions>
+                    </Td>
+                  </Tr>
+                );
+              })}
+              {filteredItems.length === 0 && <EmptyRow colSpan={7}>Nenhum serviço encontrado com esses filtros.</EmptyRow>}
             </tbody>
-          </table>
-          {filteredItems.length === 0 && (
-            <div className="p-8 text-center text-muted-foreground">
-              Nenhum registro encontrado
-            </div>
-          )}
-          {totalPages > 1 && (
-            <div className="border-t p-4">
-              {/* Controles de paginação... */}
-              <PaginationControls
-                currentPage={currentPage}
-                totalPages={totalPages}
-                onPageChange={goToPage}
-                onNext={nextPage}
-                onPrevious={previousPage}
-                startIndex={startIndex}
-                endIndex={endIndex}
-                totalItems={totalItems}
-                itemLabel="registros"
-              />
-            </div>
-          )}
-        </div>
-        <NotificationPanel
-          isOpen={notificationsOpen}
-          onToggle={() => setNotificationsOpen(!notificationsOpen)}
-          filterBy={["servico"]}
-        />
-      </div>
+            {filteredItems.length > 0 && (
+              <tfoot>
+                <tr className="border-t bg-subtle font-bold">
+                  <Td className="pl-4">Total ({filteredItems.length})</Td>
+                  <Td />
+                  <Td align="right">{formatarMoeda(totalValor)}</Td>
+                  <Td colSpan={4} />
+                </tr>
+              </tfoot>
+            )}
+          </ListScroll>
+          <PaginationControls
+            currentPage={currentPage}
+            totalPages={totalPages}
+            onPageChange={goToPage}
+            onNext={nextPage}
+            onPrevious={previousPage}
+            startIndex={startIndex}
+            endIndex={endIndex}
+            totalItems={totalItems}
+            itemLabel="serviços"
+          />
+        </ListCard>
+      </PageContent>
 
       {/* <-- NOVO: Modal Rápido de Notas Fiscais --> */}
       <Dialog open={isNfeModalOpen} onOpenChange={setIsNfeModalOpen}>
@@ -950,7 +989,7 @@ export default function ServicosPage() {
             </p>
           </DialogHeader>
           <form onSubmit={handleSaveNfeModal} className="space-y-4">
-            <div className="space-y-4 p-4 border rounded-md bg-muted/10">
+            <div className="space-y-4 rounded-md border bg-subtle p-4">
               {/* NF-e */}
               <div className="space-y-3">
                 <div className="flex items-center space-x-2">
@@ -963,7 +1002,7 @@ export default function ServicosPage() {
                   />
                   <Label
                     htmlFor="modal-nfe"
-                    className="cursor-pointer font-medium text-blue-600 dark:text-blue-400"
+                    className="cursor-pointer font-semibold"
                   >
                     NF-e Emitida
                   </Label>
@@ -1016,7 +1055,7 @@ export default function ServicosPage() {
                   />
                   <Label
                     htmlFor="modal-nfce"
-                    className="cursor-pointer font-medium text-purple-600 dark:text-purple-400"
+                    className="cursor-pointer font-semibold"
                   >
                     NFC-e Emitida
                   </Label>

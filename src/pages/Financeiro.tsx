@@ -1,41 +1,37 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Layout } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useClientes } from "@/hooks/useClientes";
 import { useFinanceiro } from "@/hooks/useFinanceiro";
 import { useServicos } from "@/hooks/useServicos";
 import { useConfirmationDialog } from "@/components/ConfirmationDialog";
 import { Financeiro } from "@/types/crm";
-import { Edit, Trash2, History, RefreshCw } from "lucide-react";
-
+import { Pencil, Trash2, History, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import {
   calcularStatusFinanceiro,
   sincronizarStatusFinanceiros,
 } from "@/lib/financeiro";
-import { formatarDataBR, matchesClienteSearch } from "@/lib/utils";
-import { StatusButton, type StatusMeta } from "@/components/StatusButton";
+import { formatarDataBR, formatarMoeda, matchesClienteSearch } from "@/lib/utils";
 import { ExportButtons } from "@/components/ExportButtons";
-import { CheckCircle, Clock3, AlertTriangle } from "lucide-react";
 import { usePagination } from "@/hooks/usePagination";
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-  PaginationEllipsis,
-} from "@/components/ui/pagination";
 import { FiltersBar } from "@/components/FiltersBar";
-import { NotificationButton } from "@/components/NotificationButton";
-import { NotificationPanel } from "@/components/NotificationPanel";
 import { HistoricoPagamentosDialog } from "@/components/HistoricoPagamentosDialog";
 import { CreateFinancer } from "@/components/CreateFinancer";
-import { useNotifications } from "@/hooks/useNotificacoesAutomaticas";
+import { useNotificationContext } from "@/contexts/NotificationContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { excluirNotificacoesItem } from "@/utils/notificacoes";
-import { db } from "@/lib/firebase";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { StatStrip } from "@/components/app/StatStrip";
+import { StatusChip } from "@/components/app/StatusChip";
+import { DueDate } from "@/components/app/DueDate";
+import { FilterSelect } from "@/components/app/FilterField";
+import { BatchBar, ClienteCell, EmptyRow, ListCard, ListScroll, Td, Th, Tr } from "@/components/app/ListTable";
+import { IconAction, RowActions } from "@/components/app/RowActions";
+import { PaginationControls } from "@/components/PaginationControls";
+import { useSelecao } from "@/hooks/useSelecao";
+import { useFiltroDaRota } from "@/hooks/useFiltroDaRota";
 
 /* =========================
    UTIL — DATAS LOCAL
@@ -68,6 +64,7 @@ export default function FinanceiroPage() {
   const [filtroStatus, setFiltroStatus] = useState<
     Financeiro["status"] | "todos"
   >("todos");
+  const [filtroForma, setFiltroForma] = useState("todas");
   const [ordenacao, setOrdenacao] = useState<{
     campo: "clienteNome" | "dataVencimento" | "valorMensalidade" | "status";
     direcao: "asc" | "desc";
@@ -75,13 +72,10 @@ export default function FinanceiroPage() {
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Financeiro | null>(null);
   const { toast } = useToast();
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [historicoDialogOpen, setHistoricoDialogOpen] = useState(false);
   const [selectedItemHistorico, setSelectedItemHistorico] =
     useState<Financeiro | null>(null);
-  const { removeNotificationItem, fetchNotifications } = useNotifications(
-    user.uid,
-  );
+  const { removeNotificationItem, fetchNotifications } = useNotificationContext();
 
   const [formData, setFormData] = useState({
     clienteId: "",
@@ -106,24 +100,6 @@ export default function FinanceiroPage() {
       observacoes: "",
     });
     setEditingItem(null);
-  };
-
-  const STATUS_META: Record<"Pago" | "Pendente" | "Vencido", StatusMeta> = {
-    Pago: {
-      label: "Pago",
-      icon: CheckCircle,
-      className: "bg-green-600/40 text-white",
-    },
-    Pendente: {
-      label: "Pendente",
-      icon: Clock3,
-      className: "bg-yellow-600/40 text-white",
-    },
-    Vencido: {
-      label: "Vencido",
-      icon: AlertTriangle,
-      className: "bg-red-600/40 text-white",
-    },
   };
 
   const alterarMes = (dataString: string, delta: number): string => {
@@ -445,7 +421,7 @@ export default function FinanceiroPage() {
     return d;
   };
 
-  const filteredItems = useMemo(() => {
+  const itensSemStatus = useMemo(() => {
     return financeirosRaw.filter((item) => {
       const cliente = clientes.find((c) => c.id === item.clienteId);
       const matchesSearch = matchesClienteSearch(item.clienteNome, item.clienteCNPJ, searchTerm);
@@ -479,12 +455,10 @@ export default function FinanceiroPage() {
         matchesData = dataNoPeriodo;
       }
 
-      const matchesStatus =
-        filtroStatus === "todos" || item.status === filtroStatus;
+      const matchesForma =
+        filtroForma === "todas" || item.meioPagamento === filtroForma;
 
-      return (
-        matchesSearch && matchesResponsavel && matchesData && matchesStatus
-      );
+      return matchesSearch && matchesResponsavel && matchesData && matchesForma;
     });
   }, [
     financeirosRaw,
@@ -493,8 +467,16 @@ export default function FinanceiroPage() {
     searchResponsavel,
     filtroDataInicio,
     filtroDataFim,
-    filtroStatus,
+    filtroForma,
   ]);
+
+  const filteredItems = useMemo(
+    () =>
+      itensSemStatus.filter(
+        (item) => filtroStatus === "todos" || item.status === filtroStatus,
+      ),
+    [itensSemStatus, filtroStatus],
+  );
 
   const responsaveisDisponiveis = useMemo(
     () => Array.from(new Set(clientes.map((c) => c.responsavel))).sort(),
@@ -690,82 +672,165 @@ export default function FinanceiroPage() {
     };
   }, [filteredItems, filtroDataInicio, filtroDataFim]);
 
+  const statusOpcoes: Financeiro["status"][] = ["Pendente", "Pago", "Vencido"];
+
+  useFiltroDaRota((filtro) => {
+    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.statusFilter && statusOpcoes.includes(filtro.statusFilter as Financeiro["status"])) {
+      setFiltroStatus(filtro.statusFilter as Financeiro["status"]);
+    }
+    if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
+  });
+
+  const contagemStatus = useMemo(() => {
+    const contagem = { todos: itensSemStatus.length, Pendente: 0, Pago: 0, Vencido: 0 };
+    itensSemStatus.forEach((f) => {
+      contagem[f.status] += 1;
+    });
+    return contagem;
+  }, [itensSemStatus]);
+
+  const selecao = useSelecao(pagination.map((f) => f.id));
+  const [baixandoLote, setBaixandoLote] = useState(false);
+
+  const handleBaixaEmLote = async () => {
+    const itens = pagination.filter((f) => selecao.estaSelecionado(f.id) && f.status !== "Pago");
+    if (itens.length === 0) {
+      toast({ title: "Nenhuma cobrança em aberto selecionada." });
+      return;
+    }
+    setBaixandoLote(true);
+    try {
+      for (const item of itens) {
+        await handleTogglePagamento(item);
+      }
+      selecao.limpar();
+    } finally {
+      setBaixandoLote(false);
+    }
+  };
+
+  const totalMensalidades = filteredItems.reduce((acc, f) => acc + (Number(f.valorMensalidade) || 0), 0);
+  const totalServicosVinculados = filteredItems.reduce((acc, f) => acc + (Number(f.valorServico) || 0), 0);
+  const mesReferencia = new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const periodoTotais =
+    filtroDataInicio || filtroDataFim
+      ? `${filtroDataInicio ? formatarDataBR(filtroDataInicio) : "início"} a ${filtroDataFim ? formatarDataBR(filtroDataFim) : "fim do mês"}`
+      : mesReferencia;
+  const detalheOrigem = (fin: number, serv: number) =>
+    `mensalidades ${formatarMoeda(fin)} · serviços ${formatarMoeda(serv)}`;
+
   return (
     <Layout>
-      <div className="p-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Financeiro</h1>
-            <p className="text-muted-foreground">
-              Gerencie pagamentos e mensalidades
-            </p>
-          </div>
-          <div className="flex gap-2 items-end">
-            <NotificationButton
-              onClick={() => setNotificationsOpen(true)}
-              filterBy={["pagamento"]}
-            />
-            <ExportButtons
-              data={filteredItems}
-              filtroDataInicio={filtroDataInicio}
-              filtroDataFim={filtroDataFim}
-            />
-            <CreateFinancer
-              isDialogOpen={isDialogOpen}
-              setIsDialogOpen={setIsDialogOpen}
-              resetForm={resetForm}
-              editingItem={editingItem}
-              formData={formData}
-              setFormData={setFormData}
-              handleSubmit={handleSubmit}
-              clientesDisponiveisFormulario={clientesDisponiveisFormulario}
-              servicos={servicos}
-            />
-            <Button
-              onClick={sincronizarStatusFinanceiros}
-              title="Sincronizar e atualizar status no banco de dados"
-              variant="outline" // Opcional: deixa o botão com estilo secundário
-              size="icon" // Opcional: se usar shadcn, isso deixa o botão quadrado
-            >
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
+      <PageContent>
+        <PageHeader
+          title="Mensalidades"
+          subtitle={`Cobranças mensais dos clientes · ${periodoTotais}`}
+          actions={
+            <>
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-9 w-9"
+                onClick={async () => {
+                  await sincronizarStatusFinanceiros();
+                  await refreshFinanceiros();
+                }}
+                title="Sincronizar e atualizar status no banco de dados"
+                aria-label="Sincronizar status"
+              >
+                <RefreshCw className="h-4 w-4" />
+              </Button>
+              <ExportButtons
+                data={filteredItems}
+                filtroDataInicio={filtroDataInicio}
+                filtroDataFim={filtroDataFim}
+              />
+              <CreateFinancer
+                isDialogOpen={isDialogOpen}
+                setIsDialogOpen={setIsDialogOpen}
+                resetForm={resetForm}
+                editingItem={editingItem}
+                formData={formData}
+                setFormData={setFormData}
+                handleSubmit={handleSubmit}
+                clientesDisponiveisFormulario={clientesDisponiveisFormulario}
+                servicos={servicos}
+              />
+            </>
+          }
+        />
+
+        <StatStrip
+          items={[
+            {
+              label: "Recebido",
+              value: formatarMoeda(totaisCalculados.total.recebido),
+              tom: "positivo",
+              sub: detalheOrigem(totaisCalculados.financeiro.recebido, totaisCalculados.servico.recebido),
+            },
+            {
+              label: "A receber",
+              value: formatarMoeda(totaisCalculados.total.aReceber),
+              tom: "atencao",
+              sub: detalheOrigem(totaisCalculados.financeiro.aReceber, totaisCalculados.servico.aReceber),
+            },
+            {
+              label: "Vencido",
+              value: formatarMoeda(totaisCalculados.total.vencido),
+              tom: totaisCalculados.total.vencido > 0 ? "negativo" : "padrao",
+              sub: detalheOrigem(totaisCalculados.financeiro.vencido, totaisCalculados.servico.vencido),
+            },
+            {
+              label: "Pago em atraso",
+              value: formatarMoeda(totaisCalculados.total.atraso),
+              sub: detalheOrigem(totaisCalculados.financeiro.atraso, totaisCalculados.servico.atraso),
+            },
+          ]}
+        />
 
         <FiltersBar
+          tabs={[
+            { value: "todos", label: "Todos", count: contagemStatus.todos },
+            { value: "Pendente", label: "Pendentes", count: contagemStatus.Pendente },
+            { value: "Pago", label: "Pagos", count: contagemStatus.Pago },
+            { value: "Vencido", label: "Vencidos", count: contagemStatus.Vencido },
+          ]}
+          tabsValue={filtroStatus}
+          onTabsChange={(value) => setFiltroStatus(value as Financeiro["status"] | "todos")}
           searchTerm={searchTerm}
           onSearchTermChange={setSearchTerm}
-          searchPlaceholder="Buscar por cliente..."
+          searchPlaceholder="Cliente ou CNPJ"
           responsavelOptions={responsaveisDisponiveis}
           responsavelValue={searchResponsavel}
           onResponsavelChange={setSearchResponsavel}
-          dateStartLabel="Data Vencimento Início"
-          dateEndLabel="Data Vencimento Fim"
+          extraFilters={
+            <FilterSelect
+              label="Forma"
+              value={filtroForma}
+              onChange={setFiltroForma}
+              options={[
+                { value: "todas", label: "Todas" },
+                { value: "Pix", label: "Pix" },
+                { value: "Boleto", label: "Boleto" },
+              ]}
+            />
+          }
+          dateLabel="Vencimento"
           dateStartValue={filtroDataInicio}
           dateEndValue={filtroDataFim}
           onDateStartChange={setFiltroDataInicio}
           onDateEndChange={setFiltroDataFim}
-          showStatus
-          statusValue={filtroStatus}
-          statusOptions={[
-            { value: "todos", label: "Todos" },
-            { value: "Pago", label: "Pago" },
-            { value: "Pendente", label: "Pendente" },
-            { value: "Vencido", label: "Vencido" },
-          ]}
-          onStatusChange={(value) =>
-            setFiltroStatus(value as Financeiro["status"] | "todos")
-          }
           orderValue={`${ordenacao.campo}-${ordenacao.direcao}`}
           orderOptions={[
-            { value: "clienteNome-asc", label: "Cliente (A-Z)" },
-            { value: "clienteNome-desc", label: "Cliente (Z-A)" },
-            { value: "dataVencimento-asc", label: "Vencimento (Mais recente)" },
-            { value: "dataVencimento-desc", label: "Vencimento (Mais antigo)" },
-            { value: "valorMensalidade-desc", label: "Valor (Maior)" },
-            { value: "valorMensalidade-asc", label: "Valor (Menor)" },
-            { value: "status-asc", label: "Status (A-Z)" },
-            { value: "status-desc", label: "Status (Z-A)" },
+            { value: "dataVencimento-asc", label: "Vencimento (mais próximo)" },
+            { value: "dataVencimento-desc", label: "Vencimento (mais distante)" },
+            { value: "clienteNome-asc", label: "Cliente (A–Z)" },
+            { value: "clienteNome-desc", label: "Cliente (Z–A)" },
+            { value: "valorMensalidade-desc", label: "Valor (maior)" },
+            { value: "valorMensalidade-asc", label: "Valor (menor)" },
+            { value: "status-asc", label: "Status (A–Z)" },
+            { value: "status-desc", label: "Status (Z–A)" },
           ]}
           onOrderChange={(value) => {
             const [campo, direcao] = value.split("-") as [
@@ -779,272 +844,147 @@ export default function FinanceiroPage() {
           onItemsPerPageChange={(value) => setItemsPerPage(Number(value))}
           showClear={
             !!(
+              searchTerm ||
               filtroDataInicio ||
               filtroDataFim ||
               filtroStatus !== "todos" ||
-              searchResponsavel !== "todos"
+              searchResponsavel !== "todos" ||
+              filtroForma !== "todas"
             )
           }
           onClear={() => {
+            setSearchTerm("");
             setFiltroDataInicio("");
             setFiltroDataFim("");
             setFiltroStatus("todos");
             setSearchResponsavel("todos");
+            setFiltroForma("todas");
           }}
         />
 
-        <div className="mb-4 grid gap-4 md:grid-cols-2">
-          {/* Banner Amarelo (Recebidas / A Receber) */}
-          <div className="rounded-lg bg-primary p-4 text-primary-foreground">
-            <div className="text-lg font-semibold mb-1">
-              Recebidas: R${" "}
-              {totaisCalculados.total.recebido.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}
-            </div>
-            <div className="text-sm mb-4">
-              A receber: R${" "}
-              {totaisCalculados.total.aReceber.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-primary-foreground/20 text-xs space-y-1">
-              <p>
-                Financeiros: Recebidas: R${" "}
-                {totaisCalculados.financeiro.recebido.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}{" "}
-                | A receber: R${" "}
-                {totaisCalculados.financeiro.aReceber.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}
-              </p>
-              <p>
-                Serviços: Recebidas: R${" "}
-                {totaisCalculados.servico.recebido.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}{" "}
-                | A receber: R${" "}
-                {totaisCalculados.servico.aReceber.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}
-              </p>
-            </div>
-          </div>
-
-          {/* Banner Vermelho (Vencidos / Pagos em Atraso) */}
-          <div className="rounded-lg bg-destructive p-4 text-destructive-foreground">
-            <div className="text-lg font-semibold mb-1">
-              Vencidos: R${" "}
-              {totaisCalculados.total.vencido.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}
-            </div>
-            <div className="text-sm mb-4">
-              Pagos em atraso: R${" "}
-              {totaisCalculados.total.atraso.toLocaleString("pt-BR", {
-                minimumFractionDigits: 2,
-              })}
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-destructive-foreground/20 text-xs space-y-1">
-              <p>
-                Financeiros: R${" "}
-                {totaisCalculados.financeiro.vencido.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}{" "}
-                | Pagos em atraso: R${" "}
-                {totaisCalculados.financeiro.atraso.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}
-              </p>
-              <p>
-                Serviços: R${" "}
-                {totaisCalculados.servico.vencido.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}{" "}
-                | Pagos em atraso: R${" "}
-                {totaisCalculados.servico.atraso.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 2,
-                })}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-md border">
-          <table className="w-full">
-            <thead className="bg-muted/50">
+        <ListCard>
+          <BatchBar
+            total={pagination.length}
+            selecionados={selecao.quantidade}
+            onToggleAll={selecao.alternarTodos}
+            dica="Selecione cobranças para dar baixa em lote"
+          >
+            <Button size="sm" onClick={handleBaixaEmLote} disabled={baixandoLote}>
+              {baixandoLote ? "Dando baixa…" : "Dar baixa nas selecionadas"}
+            </Button>
+          </BatchBar>
+          <ListScroll>
+            <thead>
               <tr>
-                <th className="p-3 text-left text-sm font-medium">Cliente</th>
-                <th className="p-3 text-left text-sm font-medium">CNPJ</th>
-                <th className="p-3 text-left text-sm font-medium">
-                  Vencimento
-                </th>
-                <th className="p-3 text-left text-sm font-medium">Valor</th>
-                <th className="p-3 text-left text-sm font-medium">Serviço</th>
-                <th className="p-3 text-left text-sm font-medium">Status</th>
-                <th className="p-3 text-left text-sm font-medium">Pagamento</th>
-                <th className="p-3 text-left text-sm font-medium">Ações</th>
+                <Th className="w-10 pl-4"><span className="sr-only">Selecionar</span></Th>
+                <Th>Cliente</Th>
+                <Th>Vencimento</Th>
+                <Th align="right">Valor</Th>
+                <Th>Serviço vinculado</Th>
+                <Th>Forma</Th>
+                <Th>Status</Th>
+                <Th align="right"><span className="sr-only">Ações</span></Th>
               </tr>
             </thead>
             <tbody>
-              {pagination.map((item) => (
-                <tr key={item.id} className="border-t">
-                  <td className="p-3">{item.clienteNome}</td>
-                  <td className="p-3">{item.clienteCNPJ}</td>
-                  <td className="p-3">{formatarDataBR(item.dataVencimento)}</td>
-                  <td className="p-3">
-                    R${" "}
-                    {item.valorMensalidade.toLocaleString("pt-BR", {
-                      minimumFractionDigits: 2,
-                    })}
-                  </td>
-                  <td className="p-3">
-                    <span className="text-sm text-muted-foreground">
-                      {item.servicoId
-                        ? (() => {
-                            const servico = servicos.find(
-                              (s) => s.id === item.servicoId,
-                            );
-                            return servico
-                              ? `R$ ${servico.valorMensalidade.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-                              : "Serviço não encontrado";
-                          })()
-                        : "Nenhum serviço vinculado"}
-                    </span>
-                  </td>
-                  <td className="p-3">
-                    <StatusButton
-                      status={item.status}
-                      statusMeta={STATUS_META}
-                      onClick={() => handleTogglePagamento(item)}
-                      title={getToggleTitle(item)}
-                    />
-                  </td>
-                  <td className="p-3">
-                    <div className="flex flex-col gap-1">
-                      <span>{item.meioPagamento}</span>
-                    </div>
-                  </td>
-                  <td className="p-3">
-                    <div className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          setSelectedItemHistorico(item);
-                          setHistoricoDialogOpen(true);
-                        }}
-                        title="Ver histórico de pagamentos"
-                      >
-                        <History className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleEdit(item)}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          handleDelete(
-                            item.id,
-                            item.clienteNome,
-                            item.servicoId,
-                          )
-                        }
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {pagination.map((item) => {
+                const servico = item.servicoId ? servicos.find((s) => s.id === item.servicoId) : null;
+                const pago = item.status === "Pago";
+                return (
+                  <Tr key={item.id} selected={selecao.estaSelecionado(item.id)}>
+                    <Td className="w-10 pl-4">
+                      <Checkbox
+                        checked={selecao.estaSelecionado(item.id)}
+                        onCheckedChange={(v) => selecao.alternar(item.id, v === true)}
+                        aria-label={`Selecionar ${item.clienteNome}`}
+                      />
+                    </Td>
+                    <Td>
+                      <ClienteCell nome={item.clienteNome} detalhe={item.clienteCNPJ} />
+                    </Td>
+                    <Td>
+                      <DueDate data={item.dataVencimento} resolvido={pago} textoResolvido="próxima cobrança" />
+                    </Td>
+                    <Td align="right" className="font-medium">
+                      {formatarMoeda(item.valorMensalidade)}
+                    </Td>
+                    <Td className="text-[13px]">
+                      {item.servicoId ? (
+                        servico ? (
+                          <span className="tabular-nums">{formatarMoeda(servico.valorMensalidade)}</span>
+                        ) : (
+                          <span className="text-muted-foreground">Serviço não encontrado</span>
+                        )
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </Td>
+                    <Td className="text-[13px]">{item.meioPagamento || "—"}</Td>
+                    <Td>
+                      <StatusChip>{item.status}</StatusChip>
+                    </Td>
+                    <Td>
+                      <RowActions>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mr-1.5 min-w-[84px]"
+                          onClick={() => handleTogglePagamento(item)}
+                          title={getToggleTitle(item)}
+                        >
+                          {pago ? "Desfazer" : "Dar baixa"}
+                        </Button>
+                        <IconAction
+                          icon={History}
+                          label="Ver histórico de pagamentos"
+                          onClick={() => {
+                            setSelectedItemHistorico(item);
+                            setHistoricoDialogOpen(true);
+                          }}
+                        />
+                        <IconAction icon={Pencil} label="Editar" onClick={() => handleEdit(item)} />
+                        <IconAction
+                          icon={Trash2}
+                          label="Excluir"
+                          tom="perigo"
+                          onClick={() => handleDelete(item.id, item.clienteNome, item.servicoId)}
+                        />
+                      </RowActions>
+                    </Td>
+                  </Tr>
+                );
+              })}
+              {filteredItems.length === 0 && (
+                <EmptyRow colSpan={8}>Nenhuma cobrança encontrada com esses filtros.</EmptyRow>
+              )}
             </tbody>
-          </table>
-          {filteredItems.length === 0 && (
-            <div className="p-8 text-center text-muted-foreground">
-              Nenhum registro encontrado
-            </div>
-          )}
-          {totalPages > 1 && (
-            <div className="border-t p-4">
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-sm text-muted-foreground">
-                  Mostrando {startIndex + 1} a {endIndex} de {totalItems}{" "}
-                  registros
-                </p>
-              </div>
-              <Pagination>
-                <PaginationContent>
-                  <PaginationItem>
-                    <PaginationPrevious
-                      onClick={previousPage}
-                      className={
-                        currentPage === 1
-                          ? "pointer-events-none opacity-50"
-                          : "cursor-pointer"
-                      }
-                    />
-                  </PaginationItem>
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-                    (page) => {
-                      if (
-                        page === 1 ||
-                        page === totalPages ||
-                        (page >= currentPage - 1 && page <= currentPage + 1)
-                      ) {
-                        return (
-                          <PaginationItem key={page}>
-                            <PaginationLink
-                              onClick={() => goToPage(page)}
-                              isActive={currentPage === page}
-                              className="cursor-pointer"
-                            >
-                              {page}
-                            </PaginationLink>
-                          </PaginationItem>
-                        );
-                      } else if (
-                        page === currentPage - 2 ||
-                        page === currentPage + 2
-                      ) {
-                        return (
-                          <PaginationItem key={page}>
-                            <PaginationEllipsis />
-                          </PaginationItem>
-                        );
-                      }
-                      return null;
-                    },
-                  )}
-                  <PaginationItem>
-                    <PaginationNext
-                      onClick={nextPage}
-                      className={
-                        currentPage === totalPages
-                          ? "pointer-events-none opacity-50"
-                          : "cursor-pointer"
-                      }
-                    />
-                  </PaginationItem>
-                </PaginationContent>
-              </Pagination>
-            </div>
-          )}
-        </div>
-      </div>
+            {filteredItems.length > 0 && (
+              <tfoot>
+                <tr className="border-t bg-subtle font-bold">
+                  <Td />
+                  <Td>Total ({filteredItems.length})</Td>
+                  <Td />
+                  <Td align="right">{formatarMoeda(totalMensalidades)}</Td>
+                  <Td className="tabular-nums">{totalServicosVinculados > 0 ? formatarMoeda(totalServicosVinculados) : ""}</Td>
+                  <Td colSpan={3} />
+                </tr>
+              </tfoot>
+            )}
+          </ListScroll>
+          <PaginationControls
+            currentPage={currentPage}
+            totalPages={totalPages}
+            onPageChange={goToPage}
+            onNext={nextPage}
+            onPrevious={previousPage}
+            startIndex={startIndex}
+            endIndex={endIndex}
+            totalItems={totalItems}
+            itemLabel="cobranças"
+          />
+        </ListCard>
+      </PageContent>
       {ConfirmationDialogComponent}
-      <NotificationPanel
-        isOpen={notificationsOpen}
-        onToggle={() => setNotificationsOpen(!notificationsOpen)}
-        filterBy={["pagamento"]}
-      />
       <HistoricoPagamentosDialog
         isOpen={historicoDialogOpen}
         onOpenChange={setHistoricoDialogOpen}

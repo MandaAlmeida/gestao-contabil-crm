@@ -100,3 +100,33 @@ export function matchesClienteSearch(
 
   return (cnpj ?? "").toLowerCase().includes(termoLimpo);
 }
+
+const formatadorMoeda = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+});
+
+/** "R$ 1.250,00"; negativos como "-R$ 609,90". */
+export function formatarMoeda(valor: number | null | undefined): string {
+  const numero = Number(valor) || 0;
+  const texto = formatadorMoeda.format(Math.abs(numero)).replace(/ /g, " ");
+  return numero < 0 ? `-${texto}` : texto;
+}
+
+/** Iniciais para avatar: "Usuário Teste" -> "UT". */
+export function iniciais(nome: string | null | undefined): string {
+  const partes = (nome ?? "").trim().split(/\s+/).filter(Boolean);
+  if (partes.length === 0) return "?";
+  const primeira = partes[0][0] ?? "";
+  const ultima = partes.length > 1 ? partes[partes.length - 1][0] : "";
+  return (primeira + ultima).toUpperCase();
+}
+
+/** Link do WhatsApp para um telefone brasileiro, com mensagem opcional. */
+export function linkWhatsApp(telefone: string | null | undefined, mensagem?: string): string | null {
+  const digitos = (telefone ?? "").replace(/\D/g, "");
+  if (digitos.length < 10) return null;
+  const numero = digitos.startsWith("55") && digitos.length >= 12 ? digitos : `55${digitos}`;
+  const texto = mensagem ? `?text=${encodeURIComponent(mensagem)}` : "";
+  return `https://wa.me/${numero}${texto}`;
+}

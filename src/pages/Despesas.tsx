@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -11,15 +12,6 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Select,
   SelectContent,
@@ -27,18 +19,26 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Plus, Wallet, Edit, Trash2, CheckCircle, Clock3, AlertCircle, History } from "lucide-react";
+import { Plus, Pencil, Trash2, History } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { useDespesas } from "@/hooks/useDespesas";
-import { NotificationButton } from "@/components/NotificationButton";
-import { NotificationPanel } from "@/components/NotificationPanel";
 import { useClientes } from "@/hooks/useClientes";
 import { useConfirmationDialog } from "@/components/ConfirmationDialog";
 import { HistoricoPagamentosDialog } from "@/components/HistoricoPagamentosDialog";
 import type { Despesa } from "@/types/despesas";
 import { usePagination } from "@/hooks/usePagination";
 import { PaginationControls } from "@/components/PaginationControls";
-import { cn, formatarDataBR } from "@/lib/utils";
+import { formatarDataBR, formatarMoeda } from "@/lib/utils";
+import { FiltersBar } from "@/components/FiltersBar";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { StatStrip } from "@/components/app/StatStrip";
+import { StatusChip } from "@/components/app/StatusChip";
+import { DueDate } from "@/components/app/DueDate";
+import { FilterSelect } from "@/components/app/FilterField";
+import { BatchBar, ClienteCell, EmptyRow, ListCard, ListScroll, Td, Th, Tr } from "@/components/app/ListTable";
+import { IconAction, RowActions } from "@/components/app/RowActions";
+import { useSelecao } from "@/hooks/useSelecao";
+import { useFiltroDaRota } from "@/hooks/useFiltroDaRota";
 
 interface FormState {
   descricao: string;
@@ -98,7 +98,7 @@ export default function DespesasPage() {
   const [editingItem, setEditingItem] = useState<Despesa | null>(null);
   const [formState, setFormState] = useState<FormState>(DEFAULT_FORM);
   const [isSaving, setIsSaving] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [filtroTipo, setFiltroTipo] = useState("todas");
   const [historicoDialogOpen, setHistoricoDialogOpen] = useState(false);
   const [selectedItemHistorico, setSelectedItemHistorico] = useState<Despesa | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -176,7 +176,7 @@ export default function DespesasPage() {
     [clientes]
   );
 
-  const despesasFiltradas = useMemo(() => {
+  const despesasSemStatus = useMemo(() => {
     const termo = searchTerm.trim().toLowerCase();
 
     return despesas.filter((despesa) => {
@@ -198,17 +198,20 @@ export default function DespesasPage() {
       const matchesDataFim =
         !dataFimLimit || despesaData <= dataFimLimit;
 
-      // Obter status real baseado no histórico
-      const status = obterStatusDespesa(despesa);
+      const matchesTipo =
+        filtroTipo === "todas" || (filtroTipo === "fixa" ? despesa.fixo : !despesa.fixo);
 
-      // Filtro por status
-      const matchesStatus =
-        filtroStatus === "todos" ||
-        filtroStatus === status;
-
-      return matchesSearch && matchesDataInicio && matchesDataFim && matchesStatus;
+      return matchesSearch && matchesDataInicio && matchesDataFim && matchesTipo;
     });
-  }, [despesas, searchTerm, filtroDataInicio, filtroDataFim, filtroStatus, agora]);
+  }, [despesas, searchTerm, filtroDataInicio, filtroDataFim, filtroTipo]);
+
+  const despesasFiltradas = useMemo(() => {
+    // Obter status real baseado no histórico
+    return despesasSemStatus.filter(
+      (despesa) => filtroStatus === "todos" || filtroStatus === obterStatusDespesa(despesa),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [despesasSemStatus, filtroStatus, agora]);
 
   const despesasOrdenadas = useMemo(() => {
     const items = [...despesasFiltradas];
@@ -409,27 +412,6 @@ export default function DespesasPage() {
       recebedor: despesa.recebedor || "none",
     });
     setIsDialogOpen(true);
-  };
-
-  const STATUS_META: Record<
-    "pago" | "pendente" | "vencida",
-    { label: string; className: string; icon: typeof CheckCircle | typeof Clock3 | typeof AlertCircle }
-  > = {
-    pago: {
-      label: "Pago",
-      className: "bg-success/10 text-success hover:bg-success/20",
-      icon: CheckCircle,
-    },
-    pendente: {
-      label: "Pendente",
-      className: "bg-warning/10 text-warning hover:bg-warning/20",
-      icon: Clock3,
-    },
-    vencida: {
-      label: "Vencida",
-      className: "bg-destructive/10 text-destructive hover:bg-destructive/20",
-      icon: AlertCircle,
-    },
   };
 
   const removerMes = (data: string) => {
@@ -637,507 +619,472 @@ export default function DespesasPage() {
     );
   };
 
+  const STATUS_LABEL: Record<"pago" | "pendente" | "vencida", string> = {
+    pago: "Pago",
+    pendente: "Pendente",
+    vencida: "Vencido",
+  };
+
+  useFiltroDaRota((filtro) => {
+    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+  });
+
+  const contagemStatus = useMemo(() => {
+    const contagem = { todos: despesasSemStatus.length, pago: 0, pendente: 0, vencida: 0 };
+    despesasSemStatus.forEach((d) => {
+      contagem[obterStatusDespesa(d)] += 1;
+    });
+    return contagem;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [despesasSemStatus, agora]);
+
+  const qtdAPagar = despesasFiltradas.filter((d) => obterStatusDespesa(d) === "pendente").length;
+  const totalValor = despesasFiltradas.reduce((acc, d) => acc + (Number(d.valor) || 0), 0);
+
+  const selecao = useSelecao(paginatedItems.map((d) => d.id));
+  const [pagandoLote, setPagandoLote] = useState(false);
+  const [historicoGeralAberto, setHistoricoGeralAberto] = useState(false);
+
+  const handlePagarEmLote = async () => {
+    const itens = paginatedItems.filter((d) => selecao.estaSelecionado(d.id) && obterStatusDespesa(d) !== "pago");
+    if (itens.length === 0) {
+      toast({ title: "Nenhuma despesa em aberto selecionada." });
+      return;
+    }
+    setPagandoLote(true);
+    try {
+      for (const item of itens) {
+        await handleTogglePago(item);
+      }
+      selecao.limpar();
+    } finally {
+      setPagandoLote(false);
+    }
+  };
+
+  const pagamentosRegistrados = useMemo(
+    () =>
+      despesas
+        .flatMap((d) =>
+          (d.historicoPagamentos || []).map((h) => ({ ...h, descricao: d.descricao, valor: d.valor, recebedor: d.recebedor })),
+        )
+        .sort((a, b) => (b.dataPagamento || "").localeCompare(a.dataPagamento || "")),
+    [despesas],
+  );
+
   return (
     <Layout>
-      <div className="flex flex-col gap-8 p-8">
-        <header className="flex items-center justify-between">
-          <div>
-            <h1 className="flex items-center gap-2 text-3xl font-bold text-foreground">
-              <Wallet className="h-7 w-7" />
-              Despesas
-            </h1>
-            <p className="text-muted-foreground">
-              Controle seus gastos e acompanhe as despesas recorrentes.
-            </p>
-          </div>
-          <div className="flex gap-2 items-end">
-            <NotificationButton onClick={() => setNotificationsOpen(true)} filterBy={["despesa"]} />
-            
-          <Dialog
-            open={isDialogOpen}
-            onOpenChange={(open) => {
-              setIsDialogOpen(open);
-              if (!open) {
-                resetForm();
-              }
-            }}
-          >
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="mr-2 h-4 w-4" />
-                Nova Despesa
+      <PageContent>
+        <PageHeader
+          title="Despesas"
+          subtitle="Gastos do escritório e despesas recorrentes"
+          actions={
+            <>
+              <Button variant="outline" onClick={() => setHistoricoGeralAberto(true)}>
+                Histórico
               </Button>
-            </DialogTrigger>
-            <DialogContent className="max-w-lg" onCloseAutoFocus={e => e.preventDefault()}>
-              <DialogHeader>
-                <DialogTitle>
-                  {editingItem ? "Editar despesa" : "Adicionar despesa"}
-                </DialogTitle>
-              </DialogHeader>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="descricao">Descrição</Label>
-                  <Input
-                    id="descricao"
-                    value={formState.descricao}
-                    onChange={(event) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        descricao: event.target.value,
-                      }))
-                    }
-                    required
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="contabilidade">
-                    Contabilidade (opcional)
-                  </Label>
-                  <Input
-                    id="contabilidade"
-                    value={formState.contabilidade}
-                    onChange={(event) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        contabilidade: event.target.value,
-                      }))
-                    }
-                    placeholder="Informe a contabilidade, se aplicável"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="recebedor">
-                    Recebedor (opcional)
-                  </Label>
-                  <Select
-                    value={formState.recebedor}
-                    onValueChange={(value) =>
-                      setFormState((prev) => ({
-                        ...prev,
-                        recebedor: value,
-                      }))
-                    }
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Selecione o responsável" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Nenhum</SelectItem>
-                      {responsaveisDisponiveis.map((responsavel, index) => (
-                        <SelectItem
-                          key={`responsavel-${index}-${responsavel}`}
-                          value={responsavel}
-                        >
-                          {responsavel}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="valor">Valor</Label>
-                    <Input
-                      id="valor"
-                      value={formState.valor}
-                      onChange={(event) =>
-                        setFormState((prev) => ({
-                          ...prev,
-                          valor: event.target.value,
-                        }))
-                      }
-                      placeholder="0,00"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="data">Data</Label>
-                    <Input
-                      id="data"
-                      type="date"
-                      value={formState.data}
-                      onChange={(event) =>
-                        setFormState((prev) => ({
-                          ...prev,
-                          data: event.target.value,
-                        }))
-                      }
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
-                    <div>
-                      <Label htmlFor="fixo" className="text-sm">
-                        Despesa fixa
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        Mantém a despesa como recorrente
-                      </p>
-                    </div>
-                    <Switch
-                      id="fixo"
-                      checked={formState.fixo}
-                      onCheckedChange={(checked) =>
-                        setFormState((prev) => ({ ...prev, fixo: checked }))
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
-                    <div>
-                      <Label htmlFor="pago" className="text-sm">
-                        Pago
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        Marque se a despesa já foi quitada
-                      </p>
-                    </div>
-                    <Switch
-                      id="pago"
-                      checked={formState.pago}
-                      onCheckedChange={(checked) =>
-                        setFormState((prev) => ({ ...prev, pago: checked }))
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="flex justify-end gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      resetForm();
-                      setIsDialogOpen(false);
-                    }}
-                  >
-                    Cancelar
-                  </Button>
-                  <Button type="submit" disabled={isSaving}>
-                    {editingItem ? "Salvar" : "Adicionar"}
-                  </Button>
-                </div>
-              </form>
-            </DialogContent>
-          </Dialog>
-          </div>
-        </header>
-
-        <section className="rounded-lg border border-border bg-card">
-          <div className="flex items-center justify-between border-b border-border px-6 py-4">
-            <h2 className="text-lg font-semibold text-foreground">
-              Histórico de despesas
-            </h2>
-          </div>
-          <div className="flex gap-4 p-4 border-b border-border flex-wrap">
-            <div className="space-y-1">
-              <Label
-                htmlFor="filtro-busca"
-                className="text-xs text-muted-foreground"
-              >
-                Buscar
-              </Label>
-              <Input
-                id="filtro-busca"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Descrição, contabilidade ou recebedor..."
-                className="w-64"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label
-                htmlFor="filtro-data-inicio"
-                className="text-xs text-muted-foreground"
-              >
-                Data Início
-              </Label>
-              <Input
-                id="filtro-data-inicio"
-                type="date"
-                value={filtroDataInicio}
-                onChange={(e) => setFiltroDataInicio(e.target.value)}
-                className="w-40"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label
-                htmlFor="filtro-data-fim"
-                className="text-xs text-muted-foreground"
-              >
-                Data Fim
-              </Label>
-              <Input
-                id="filtro-data-fim"
-                type="date"
-                value={filtroDataFim}
-                onChange={(e) => setFiltroDataFim(e.target.value)}
-                className="w-40"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label
-                htmlFor="filtro-status"
-                className="text-xs text-muted-foreground"
-              >
-                Status
-              </Label>
-              <Select
-                value={filtroStatus}
-                onValueChange={(value) =>
-                  setFiltroStatus(value as "todos" | "pago" | "pendente" | "vencida")
-                }
-              >
-                <SelectTrigger className="w-40">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="todos">Todos</SelectItem>
-                  <SelectItem value="pago">Pago</SelectItem>
-                  <SelectItem value="pendente">Pendente</SelectItem>
-                  <SelectItem value="vencida">Vencida</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label
-                htmlFor="ordenacao"
-                className="text-xs text-muted-foreground"
-              >
-                Ordenar por
-              </Label>
-              <Select
-                value={`${ordenacao.campo}-${ordenacao.direcao}`}
-                onValueChange={(value) => {
-                  const [campo, direcao] = value.split("-") as [
-                    "descricao" | "data" | "valor" | "status",
-                    "asc" | "desc"
-                  ];
-                  setOrdenacao({ campo, direcao });
+              <Dialog
+                open={isDialogOpen}
+                onOpenChange={(open) => {
+                  setIsDialogOpen(open);
+                  if (!open) {
+                    resetForm();
+                  }
                 }}
               >
-                <SelectTrigger id="ordenacao" className="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="descricao-asc">
-                    Descrição (A-Z)
-                  </SelectItem>
-                  <SelectItem value="descricao-desc">
-                    Descrição (Z-A)
-                  </SelectItem>
-                  <SelectItem value="data-desc">Data (Mais recente)</SelectItem>
-                  <SelectItem value="data-asc">Data (Mais antigo)</SelectItem>
-                  <SelectItem value="valor-desc">Valor (Maior)</SelectItem>
-                  <SelectItem value="valor-asc">Valor (Menor)</SelectItem>
-                  <SelectItem value="status-asc">Status (A-Z)</SelectItem>
-                  <SelectItem value="status-desc">Status (Z-A)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {totalItems > 11 && (
-              <div className="space-y-1">
-                <Label
-                  htmlFor="items-per-page"
-                  className="text-xs text-muted-foreground"
-                >
-                  Itens por página
-                </Label>
-                <Select
-                  value={itemsPerPage.toString()}
-                  onValueChange={(value) => setItemsPerPage(Number(value))}
-                >
-                  <SelectTrigger id="items-per-page" className="w-24">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="5">5</SelectItem>
-                    <SelectItem value="10">10</SelectItem>
-                    <SelectItem value="20">20</SelectItem>
-                    <SelectItem value="50">50</SelectItem>
-                    <SelectItem value="100">100</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-            {(searchTerm ||
-              filtroDataInicio ||
-              filtroDataFim ||
-              filtroStatus !== "todos") && (
-              <div className="flex items-end pb-1">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setSearchTerm("");
-                    setFiltroDataInicio("");
-                    setFiltroDataFim("");
-                    setFiltroStatus("todos");
-                  }}
-                >
-                  Limpar Filtros
-                </Button>
-              </div>
-            )}
-          </div>
+                <DialogTrigger asChild>
+                  <Button>
+                    <Plus />
+                    Nova despesa
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-w-lg" onCloseAutoFocus={e => e.preventDefault()}>
+                  <DialogHeader>
+                    <DialogTitle>
+                      {editingItem ? "Editar despesa" : "Nova despesa"}
+                    </DialogTitle>
+                  </DialogHeader>
 
-          {/* NOVOS CARDS DE RESUMO (Despesas) */}
-          <div className="p-4 grid gap-4 md:grid-cols-2 border-b border-border bg-muted/10">
-            {/* Banner Amarelo (Pagas / A Pagar) */}
-            <div className="rounded-lg bg-primary p-4 text-primary-foreground">
-              <div className="text-lg font-semibold mb-1">
-                Pagas: R$ {totaisCalculados.pago.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-              </div>
-              <div className="text-sm">
-                A pagar: R$ {totaisCalculados.aPagar.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-              </div>
-            </div>
+                  <form onSubmit={handleSubmit} className="space-y-4">
+                    <div className="space-y-2">
+                      <Label htmlFor="descricao">Descrição</Label>
+                      <Input
+                        id="descricao"
+                        value={formState.descricao}
+                        onChange={(event) =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            descricao: event.target.value,
+                          }))
+                        }
+                        required
+                      />
+                    </div>
 
-            {/* Banner Vermelho (Vencidas / Pagas em atraso) */}
-            <div className="rounded-lg bg-destructive p-4 text-destructive-foreground">
-              <div className="text-lg font-semibold mb-1">
-                Vencidas: R$ {totaisCalculados.vencida.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-              </div>
-              <div className="text-sm">
-                Pagas em atraso: R$ {totaisCalculados.atraso.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-              </div>
-            </div>
-          </div>
-          {/* FINAL DOS CARDS */}
+                    <div className="space-y-2">
+                      <Label htmlFor="contabilidade">
+                        Contabilidade (opcional)
+                      </Label>
+                      <Input
+                        id="contabilidade"
+                        value={formState.contabilidade}
+                        onChange={(event) =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            contabilidade: event.target.value,
+                          }))
+                        }
+                        placeholder="Informe a contabilidade, se aplicável"
+                      />
+                    </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Descrição</TableHead>
-                <TableHead>Contabilidade</TableHead>
-                <TableHead>Recebedor</TableHead>
-                <TableHead>Valor</TableHead>
-                <TableHead>Próxima Venc.</TableHead>
-                <TableHead>Fixo</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {despesasOrdenadas.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={9}
-                    className="h-24 text-center text-muted-foreground"
-                  >
-                    Nenhuma despesa cadastrada até o momento.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                paginatedItems.map((despesa) => (
-                  <TableRow key={despesa.id}>
-                    <TableCell className="font-medium">
-                      {despesa.descricao.toUpperCase()}
-                    </TableCell>
-                    <TableCell>{despesa.contabilidade || "-"}</TableCell>
-                    <TableCell>{despesa.recebedor?.toUpperCase() || "-"}</TableCell>
-                    <TableCell>
-                      R${" "}
-                      {despesa.valor.toLocaleString("pt-BR", {
-                        minimumFractionDigits: 2,
-                      })}
-                    </TableCell>
-                    <TableCell>
-                      {despesa.data ? formatarDataBR(despesa.data) : "-"}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={despesa.fixo ? "default" : "secondary"}>
-                        {despesa.fixo ? "Fixa" : "Avulsa"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {(() => {
-                        const status = obterStatusDespesa(despesa);
-                        const meta = STATUS_META[status];
-                        const Icon = meta.icon;
-                        return (
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePago(despesa)}
-                            title={
-                              status === "pago"
-                                ? "Marcar como pendente"
-                                : "Marcar como pago"
-                            }
-                            className={cn(
-                              "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                              "border border-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                              meta.className
-                            )}
-                          >
-                            <Icon className="h-4 w-4" />
-                            {meta.label}
-                          </button>
-                        );
-                      })()}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="recebedor">
+                        Recebedor (opcional)
+                      </Label>
+                      <Select
+                        value={formState.recebedor}
+                        onValueChange={(value) =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            recebedor: value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger>
+                          <SelectValue placeholder="Selecione o responsável" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Nenhum</SelectItem>
+                          {responsaveisDisponiveis.map((responsavel, index) => (
+                            <SelectItem
+                              key={`responsavel-${index}-${responsavel}`}
+                              value={responsavel}
+                            >
+                              {responsavel}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="valor">Valor</Label>
+                        <Input
+                          id="valor"
+                          value={formState.valor}
+                          onChange={(event) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              valor: event.target.value,
+                            }))
+                          }
+                          placeholder="0,00"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="data">Data</Label>
+                        <Input
+                          id="data"
+                          type="date"
+                          value={formState.data}
+                          onChange={(event) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              data: event.target.value,
+                            }))
+                          }
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+                        <div>
+                          <Label htmlFor="fixo" className="text-sm">
+                            Despesa fixa
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Mantém a despesa como recorrente
+                          </p>
+                        </div>
+                        <Switch
+                          id="fixo"
+                          checked={formState.fixo}
+                          onCheckedChange={(checked) =>
+                            setFormState((prev) => ({ ...prev, fixo: checked }))
+                          }
+                        />
+                      </div>
+                      <div className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+                        <div>
+                          <Label htmlFor="pago" className="text-sm">
+                            Pago
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            Marque se a despesa já foi quitada
+                          </p>
+                        </div>
+                        <Switch
+                          id="pago"
+                          checked={formState.pago}
+                          onCheckedChange={(checked) =>
+                            setFormState((prev) => ({ ...prev, pago: checked }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          resetForm();
+                          setIsDialogOpen(false);
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button type="submit" disabled={isSaving}>
+                        {editingItem ? "Salvar" : "Adicionar"}
+                      </Button>
+                    </div>
+                  </form>
+                </DialogContent>
+              </Dialog>
+            </>
+          }
+        />
+
+        <StatStrip
+          items={[
+            { label: "Pagas", value: formatarMoeda(totaisCalculados.pago), tom: "positivo" },
+            {
+              label: "A pagar",
+              value: formatarMoeda(totaisCalculados.aPagar),
+              tom: "atencao",
+              sub: `${qtdAPagar} ${qtdAPagar === 1 ? "despesa" : "despesas"}`,
+            },
+            {
+              label: "Vencidas",
+              value: formatarMoeda(totaisCalculados.vencida),
+              tom: totaisCalculados.vencida > 0 ? "negativo" : "padrao",
+            },
+            { label: "Pagas em atraso", value: formatarMoeda(totaisCalculados.atraso) },
+          ]}
+        />
+
+        <FiltersBar
+          tabs={[
+            { value: "todos", label: "Todas", count: contagemStatus.todos },
+            { value: "pendente", label: "A pagar", count: contagemStatus.pendente },
+            { value: "pago", label: "Pagas", count: contagemStatus.pago },
+            { value: "vencida", label: "Vencidas", count: contagemStatus.vencida },
+          ]}
+          tabsValue={filtroStatus}
+          onTabsChange={(v) => setFiltroStatus(v as typeof filtroStatus)}
+          searchTerm={searchTerm}
+          onSearchTermChange={setSearchTerm}
+          searchPlaceholder="Descrição, contabilidade ou recebedor"
+          showResponsavel={false}
+          dateLabel="Vencimento"
+          dateStartValue={filtroDataInicio}
+          dateEndValue={filtroDataFim}
+          onDateStartChange={setFiltroDataInicio}
+          onDateEndChange={setFiltroDataFim}
+          extraFilters={
+            <FilterSelect
+              label="Tipo"
+              value={filtroTipo}
+              onChange={setFiltroTipo}
+              options={[
+                { value: "todas", label: "Todas" },
+                { value: "fixa", label: "Fixa" },
+                { value: "avulsa", label: "Avulsa" },
+              ]}
+            />
+          }
+          orderValue={`${ordenacao.campo}-${ordenacao.direcao}`}
+          orderOptions={[
+            { value: "data-desc", label: "Vencimento (mais distante)" },
+            { value: "data-asc", label: "Vencimento (mais próximo)" },
+            { value: "descricao-asc", label: "Descrição (A–Z)" },
+            { value: "descricao-desc", label: "Descrição (Z–A)" },
+            { value: "valor-desc", label: "Valor (maior)" },
+            { value: "valor-asc", label: "Valor (menor)" },
+            { value: "status-asc", label: "Status (vencidas primeiro)" },
+            { value: "status-desc", label: "Status (pagas primeiro)" },
+          ]}
+          onOrderChange={(value) => {
+            const [campo, direcao] = value.split("-") as ["descricao" | "data" | "valor" | "status", "asc" | "desc"];
+            setOrdenacao({ campo, direcao });
+          }}
+          totalItems={totalItems}
+          itemsPerPage={itemsPerPage}
+          onItemsPerPageChange={(value) => setItemsPerPage(Number(value))}
+          showClear={!!(searchTerm || filtroDataInicio || filtroDataFim || filtroStatus !== "todos" || filtroTipo !== "todas")}
+          onClear={() => {
+            setSearchTerm("");
+            setFiltroDataInicio("");
+            setFiltroDataFim("");
+            setFiltroStatus("todos");
+            setFiltroTipo("todas");
+          }}
+        />
+
+        <ListCard>
+          <BatchBar
+            total={paginatedItems.length}
+            selecionados={selecao.quantidade}
+            onToggleAll={selecao.alternarTodos}
+            dica="Selecione despesas para pagar em lote"
+          >
+            <Button size="sm" onClick={handlePagarEmLote} disabled={pagandoLote}>
+              {pagandoLote ? "Pagando…" : "Pagar selecionadas"}
+            </Button>
+          </BatchBar>
+          <ListScroll>
+            <thead>
+              <tr>
+                <Th className="w-10 pl-4"><span className="sr-only">Selecionar</span></Th>
+                <Th>Descrição</Th>
+                <Th>Contabilidade</Th>
+                <Th>Recebedor</Th>
+                <Th align="right">Valor</Th>
+                <Th>Próx. vencimento</Th>
+                <Th>Tipo</Th>
+                <Th>Status</Th>
+                <Th align="right"><span className="sr-only">Ações</span></Th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedItems.map((despesa) => {
+                const status = obterStatusDespesa(despesa);
+                return (
+                  <Tr key={despesa.id} selected={selecao.estaSelecionado(despesa.id)}>
+                    <Td className="w-10 pl-4">
+                      <Checkbox
+                        checked={selecao.estaSelecionado(despesa.id)}
+                        onCheckedChange={(v) => selecao.alternar(despesa.id, v === true)}
+                        aria-label={`Selecionar ${despesa.descricao}`}
+                      />
+                    </Td>
+                    <Td className="font-semibold">{despesa.descricao}</Td>
+                    <Td className="text-[13px]">{despesa.contabilidade || <span className="text-muted-foreground">—</span>}</Td>
+                    <Td className="text-[13px]">{despesa.recebedor || <span className="text-muted-foreground">—</span>}</Td>
+                    <Td align="right" className="whitespace-nowrap font-medium">{formatarMoeda(despesa.valor)}</Td>
+                    <Td>
+                      <DueDate data={despesa.data} resolvido={status === "pago"} textoResolvido={despesa.fixo ? "próximo vencimento" : "paga"} />
+                    </Td>
+                    <Td>
+                      <StatusChip tom="neutral">{despesa.fixo ? "Fixa" : "Avulsa"}</StatusChip>
+                    </Td>
+                    <Td>
+                      <StatusChip>{STATUS_LABEL[status]}</StatusChip>
+                    </Td>
+                    <Td>
+                      <RowActions>
                         <Button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
+                          className="mr-1.5 min-w-[64px]"
+                          onClick={() => handleTogglePago(despesa)}
+                          title={status === "pago" ? "Marcar como pendente" : "Marcar como pago"}
+                        >
+                          {status === "pago" ? "Desfazer" : "Pagar"}
+                        </Button>
+                        <IconAction
+                          icon={History}
+                          label="Ver histórico de pagamentos"
                           onClick={() => {
                             setSelectedItemHistorico(despesa);
                             setHistoricoDialogOpen(true);
                           }}
-                          title="Ver histórico de pagamentos"
-                        >
-                          <History className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEdit(despesa)}
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleRemover(despesa)}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))
+                        />
+                        <IconAction icon={Pencil} label="Editar" onClick={() => handleEdit(despesa)} />
+                        <IconAction icon={Trash2} label="Excluir" tom="perigo" onClick={() => handleRemover(despesa)} />
+                      </RowActions>
+                    </Td>
+                  </Tr>
+                );
+              })}
+              {despesasOrdenadas.length === 0 && (
+                <EmptyRow colSpan={9}>
+                  {despesas.length === 0 ? "Nenhuma despesa cadastrada até o momento." : "Nenhuma despesa encontrada com esses filtros."}
+                </EmptyRow>
               )}
-            </TableBody>
-          </Table>
-          {totalPages > 1 && (
-            <div className="border-t p-4">
-              <PaginationControls
-                currentPage={currentPage}
-                totalPages={totalPages}
-                onPageChange={goToPage}
-                onNext={nextPage}
-                onPrevious={previousPage}
-                startIndex={startIndex}
-                endIndex={endIndex}
-                totalItems={totalItems}
-                itemLabel="despesas"
-              />
+            </tbody>
+            {despesasOrdenadas.length > 0 && (
+              <tfoot>
+                <tr className="border-t bg-subtle font-bold">
+                  <Td />
+                  <Td>Total ({despesasOrdenadas.length})</Td>
+                  <Td />
+                  <Td />
+                  <Td align="right" className="whitespace-nowrap">{formatarMoeda(totalValor)}</Td>
+                  <Td colSpan={4} />
+                </tr>
+              </tfoot>
+            )}
+          </ListScroll>
+          <PaginationControls
+            currentPage={currentPage}
+            totalPages={totalPages}
+            onPageChange={goToPage}
+            onNext={nextPage}
+            onPrevious={previousPage}
+            startIndex={startIndex}
+            endIndex={endIndex}
+            totalItems={totalItems}
+            itemLabel="despesas"
+          />
+        </ListCard>
+      </PageContent>
+
+      <Dialog open={historicoGeralAberto} onOpenChange={setHistoricoGeralAberto}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Histórico de pagamentos de despesas</DialogTitle>
+          </DialogHeader>
+          {pagamentosRegistrados.length === 0 ? (
+            <p className="py-8 text-center text-muted-foreground">Nenhum pagamento de despesa registrado ainda.</p>
+          ) : (
+            <div className="overflow-hidden rounded-md border">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr>
+                    <Th>Pago em</Th>
+                    <Th>Despesa</Th>
+                    <Th>Vencimento</Th>
+                    <Th align="right">Valor</Th>
+                    <Th>Situação</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagamentosRegistrados.map((p) => (
+                    <Tr key={p.id}>
+                      <Td className="tabular-nums">{formatarDataBR(p.dataPagamento)}</Td>
+                      <Td>
+                        <ClienteCell nome={p.descricao} detalhe={p.recebedor || undefined} />
+                      </Td>
+                      <Td className="tabular-nums">{formatarDataBR(p.dataVencimento)}</Td>
+                      <Td align="right">{formatarMoeda(p.valor)}</Td>
+                      <Td>
+                        <StatusChip tom={p.emDia ? "green" : "amber"}>{p.emDia ? "Em dia" : "Atrasado"}</StatusChip>
+                      </Td>
+                    </Tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
-        </section>
-        <NotificationPanel
-          isOpen={notificationsOpen}
-          onToggle={() => setNotificationsOpen(!notificationsOpen)}
-          filterBy={["despesa"]}
-        />
-      </div>
+        </DialogContent>
+      </Dialog>
+
       <HistoricoPagamentosDialog
         isOpen={historicoDialogOpen}
         onOpenChange={setHistoricoDialogOpen}

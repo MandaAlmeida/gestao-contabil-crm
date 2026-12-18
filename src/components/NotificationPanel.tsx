@@ -75,10 +75,10 @@ const filteredNotifications =
       renovacao: "/renovacao",
       sintegra: "/sintegra",
       despesa: "/despesas",
-      all: "/dashboard",
+      all: "/",
     };
 
-    const route = routeByType[notification.type] ?? "/dashboard";
+    const route = routeByType[notification.type] ?? "/";
 
     navigate(route);
 
@@ -107,25 +107,28 @@ const filteredNotifications =
   const getPriorityColor = (priority: NotificationItem["priority"]) => {
     switch (priority) {
       case "high":
-        return "bg-red-100 text-red-800 border-red-200";
+        return "border-transparent bg-chip-red text-chip-red-fg";
       case "medium":
-        return "bg-yellow-100 text-yellow-800 border-yellow-200";
+        return "border-transparent bg-chip-amber text-chip-amber-fg";
       case "low":
-        return "bg-blue-100 text-blue-800 border-blue-200";
+        return "border-transparent bg-chip-blue text-chip-blue-fg";
       default:
-        return "bg-gray-100 text-gray-800 border-gray-200";
+        return "border-transparent bg-chip-neutral text-chip-neutral-fg";
     }
   };
 
   return (
     <>
       {isOpen && (
-        <div className="fixed inset-0 z-30 bg-black/20" onClick={onToggle} />
+        <div className="fixed inset-0 z-40 bg-black/30" onClick={onToggle} />
       )}
 
       {isOpen && (
         <div
-          className="fixed inset-y-0 right-0 z-40 w-96 bg-background border-l shadow-xl"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Notificações"
+          className="fixed inset-y-0 right-0 z-50 w-full max-w-sm border-l bg-card shadow-xl"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex flex-col h-full">
@@ -133,7 +136,7 @@ const filteredNotifications =
             <div className="flex items-center justify-between p-4 border-b">
               <div className="flex items-center gap-2">
                 <Bell className="h-5 w-5" />
-                <h2 className="text-lg font-semibold">Notificações</h2>
+                <h2 className="text-[15px] font-bold">Notificações</h2>
 
                 {filteredNotifications.length > 0 && (
                   <Badge variant="secondary">{filteredNotifications.length}</Badge>
@@ -153,7 +156,7 @@ const filteredNotifications =
                   </Button>
                 )}
 
-                <Button variant="ghost" size="icon" onClick={onToggle}>
+                <Button variant="ghost" size="icon" onClick={onToggle} aria-label="Fechar notificações">
                   <X className="h-4 w-4" />
                 </Button>
               </div>
@@ -171,10 +174,10 @@ const filteredNotifications =
                   {filteredNotifications.map((notification: NotificationItem) => (
                     <Card
                       key={notification.id}
-                      className="relative cursor-pointer hover:bg-muted/50 transition-colors"
+                      className="relative cursor-pointer transition-colors hover:bg-row-hover"
                       onClick={() => navigateToItem(notification)}
                     >
-                      <CardContent className="p-4">
+                      <CardContent className="p-3.5">
                         <div className="flex items-start gap-3">
                           <div className="flex-shrink-0 mt-0.5">
                             {getIcon(notification.type)}
@@ -182,7 +185,7 @@ const filteredNotifications =
 
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">
-                              <h4 className="font-medium text-sm truncate">
+                              <h4 className="truncate text-[13px] font-semibold">
                                 {notification.title}
                               </h4>
 
@@ -200,11 +203,11 @@ const filteredNotifications =
                               </Badge>
                             </div>
 
-                            <p className="text-sm text-muted-foreground mb-1">
-                              {notification.clienteNome.toUpperCase()}
+                            <p className="mb-1 text-[13px] font-medium">
+                              {notification.clienteNome}
                             </p>
 
-                            <p className="text-sm text-muted-foreground mb-2">
+                            <p className="mb-2 text-xs text-muted-foreground">
                               {notification.message}
                             </p>
 

@@ -4,16 +4,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useClientes } from "@/hooks/useClientes";
 import { useRenovacao } from "@/hooks/useRenovacao";
-import { Renovacao, StatusRenovacao } from "@/types/crm";
-import { Plus, Edit, Trash2, Download, FileSpreadsheet, RefreshCw, History } from "lucide-react";
+import { Certificado, Renovacao, StatusRenovacao } from "@/types/crm";
+import { Plus, Pencil, Trash2, RefreshCw, History, MessageCircle, MoreHorizontal } from "lucide-react";
 import { useTarefas } from "@/hooks/useTarefas";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -24,11 +33,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { NotificationButton } from "@/components/NotificationButton";
-import { NotificationPanel } from "@/components/NotificationPanel";
 import { usePagination } from "@/hooks/usePagination";
 import { PaginationControls } from "@/components/PaginationControls";
-import { formatarDataBR, matchesClienteSearch } from "@/lib/utils";
+import { cn, formatarDataBR, formatarMoeda, linkWhatsApp, matchesClienteSearch } from "@/lib/utils";
 import { StatusSelect } from "@/components/StatusSelect";
 import { FiltersBar } from "@/components/FiltersBar";
 import { useConfirmationDialog } from "@/components/ConfirmationDialog";
@@ -36,6 +43,16 @@ import { generateRenovacaoPDF, generateRenovacaoExcel } from "@/lib/pdfGenerator
 import { SelectClienteComBusca } from "@/components/SelectClienteComBusca";
 import { HistoricoPagamentosDialog } from "@/components/HistoricoPagamentosDialog";
 import { calcularStatusRenovacao } from "@/lib/renovacao";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { StatStrip } from "@/components/app/StatStrip";
+import { StatusChip } from "@/components/app/StatusChip";
+import { FilterSelect } from "@/components/app/FilterField";
+import { DueDate } from "@/components/app/DueDate";
+import { ExportMenu } from "@/components/app/ExportMenu";
+import { ClienteCell, EmptyRow, ListCard, ListScroll, Td, Th, Tr } from "@/components/app/ListTable";
+import { IconAction, IconLink, RowActions } from "@/components/app/RowActions";
+import { useFiltroDaRota } from "@/hooks/useFiltroDaRota";
+import { CLASSE_TOM_PRAZO, diasAte, textoPrazo, tomPrazo } from "@/lib/prazo";
 
 export default function RenovacoesPage() {
   // 1. Hooks Customizados
@@ -60,7 +77,6 @@ export default function RenovacoesPage() {
   
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Renovacao | null>(null);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [historicoDialogOpen, setHistoricoDialogOpen] = useState(false);
   const [selectedItemHistorico, setSelectedItemHistorico] = useState<Renovacao | null>(null);
@@ -652,215 +668,304 @@ const handleEditHistorico = async (renovacaoItem: Renovacao, historicoId: string
     { value: "Cancelado", label: "Cancelado" },
   ];
 
-  // 7. Renderização
+  // 7. Troca de status — a mesma regra usada pelo seletor de status da lista,
+  //    agora reaproveitada pelos botões do quadro.
+  const atualizarStatusRenovacao = async (
+    item: Renovacao,
+    id: string,
+    data: Partial<Renovacao | Certificado>,
+  ) => {
+    const novoStatus = data.status;
+    const statusAnterior = item.status;
+
+    const isConcluido = novoStatus === "Renovado" || novoStatus === "Parcelado";
+    const wasConcluido = statusAnterior === "Renovado" || statusAnterior === "Parcelado";
+
+    const parcelaString = novoStatus === "Parcelado" ? (data.parcela || "1 Vez") : "1 Vez";
+    const numParcelas = parseInt(parcelaString.split(" ")[0]) || 1;
+
+    if (isConcluido && !wasConcluido) {
+      // 1. AÇÃO: CONCLUIR (Pendente para Parcelado/Renovado -> Cria histórico e avança o ano)
+      const hoje = new Date();
+      hoje.setHours(0, 0, 0, 0);
+      const hojeStr = hoje.toISOString().split("T")[0];
+      const vencimentoOriginal = new Date(item.dataRenovacao + "T00:00:00");
+      const emDia = hoje <= vencimentoOriginal;
+
+      const novoRegistroHistorico = {
+        id: `${item.id}-${item.dataRenovacao}-${Date.now()}`,
+        dataVencimento: item.dataRenovacao,
+        dataPagamento: hojeStr,
+        emDia,
+      };
+
+      const novoVencimento = adicionarAno(item.dataRenovacao);
+      const historicoAtualizado = [...(item.historicoPagamentos || []), novoRegistroHistorico];
+
+      const safeData = {
+        ...data,
+        clienteCNPJ: item.clienteCNPJ || "",
+        observacoes: item.observacoes || "",
+        historicoPagamentos: historicoAtualizado,
+        dataRenovacao: novoVencimento,
+        updatedAt: new Date().toISOString()
+      };
+
+      await updateRenovacao(id, safeData as any);
+
+      await createRenovacaoTasks(
+        numParcelas, item.valorRenovacao, item.dataRenovacao, 
+        item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
+      );
+
+      toast({ 
+        title: "Renovação registrada no histórico!", 
+        description: `Próximo vencimento geral: ${formatarDataBR(novoVencimento)}` 
+      });
+    } 
+    else if (!isConcluido && wasConcluido) {
+      // 2. AÇÃO: DESFAZER (Parcelado/Renovado para Pendente -> Remove do histórico e volta o ano)
+      const historicoAtualizado = [...(item.historicoPagamentos || [])];
+      if (historicoAtualizado.length > 0) {
+        historicoAtualizado.sort((a, b) => new Date(b.dataVencimento).getTime() - new Date(a.dataVencimento).getTime());
+        historicoAtualizado.shift(); 
+      }
+
+      const dataVencimentoAnterior = removerAno(item.dataRenovacao);
+
+      const safeData = {
+        ...data,
+        clienteCNPJ: item.clienteCNPJ || "",
+        observacoes: item.observacoes || "",
+        historicoPagamentos: historicoAtualizado,
+        dataRenovacao: dataVencimentoAnterior,
+        updatedAt: new Date().toISOString()
+      };
+
+      await updateRenovacao(id, safeData as any);
+
+      await createRenovacaoTasks(
+        1, item.valorRenovacao, dataVencimentoAnterior,
+        item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
+      );
+
+      toast({ 
+        title: "Renovação desfeita", 
+        description: "O vencimento e o histórico retornaram para o ciclo anterior." 
+      });
+    } 
+    else if (isConcluido && wasConcluido && novoStatus !== statusAnterior) {
+      // 3. TRANSIÇÃO: PARCELADO <-> RENOVADO (Não muda o ano da tabela, só limpa as parcelas futuras)
+      const safeData = { ...data, clienteCNPJ: item.clienteCNPJ || "", observacoes: item.observacoes || "" };
+      await updateRenovacao(id, safeData as any);
+
+      // Como o ano já havia sido avançado quando mudou para "Parcelado", usamos o ano original para as tarefas
+      const dataBaseOriginal = removerAno(item.dataRenovacao);
+
+      await createRenovacaoTasks(
+        numParcelas, item.valorRenovacao, dataBaseOriginal,
+        item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
+      );
+
+      toast({ title: "Modo de renovação quitado/atualizado!" });
+    }
+    else {
+      // 4. AÇÃO: APENAS ATUALIZAR STATUS COMUNS
+      const safeData = { ...data, clienteCNPJ: item.clienteCNPJ || "", observacoes: item.observacoes || "" };
+      await updateRenovacao(id, safeData as any);
+
+      await createRenovacaoTasks(
+        numParcelas, item.valorRenovacao, item.dataRenovacao,
+        item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
+      );
+
+      toast({ title: "Status atualizado!" });
+    }
+  };
+
+  const [visao, setVisao] = useState<"quadro" | "lista">(() =>
+    localStorage.getItem("renovacao-visao") === "lista" ? "lista" : "quadro",
+  );
+  const trocarVisao = (v: "quadro" | "lista") => {
+    setVisao(v);
+    localStorage.setItem("renovacao-visao", v);
+  };
+
+  const [movendoId, setMovendoId] = useState<string | null>(null);
+
+  const moverPara = async (item: Renovacao, status: StatusRenovacao, parcela: Renovacao["parcela"] = null) => {
+    if (item.status === status && (status !== "Parcelado" || item.parcela === parcela)) return;
+    setMovendoId(item.id);
+    try {
+      await atualizarStatusRenovacao(item, item.id, { status, parcela: status === "Parcelado" ? parcela ?? "1 Vez" : null });
+      await refresh();
+    } catch (error) {
+      console.error("Erro ao mover renovação:", error);
+      toast({ title: "Erro ao atualizar status", variant: "destructive" });
+    } finally {
+      setMovendoId(null);
+    }
+  };
+
+  useFiltroDaRota((filtro) => {
+    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
+    if (filtro.statusFilter) setFiltroStatus(filtro.statusFilter as Renovacao["status"]);
+  });
+
+  const contatoPorCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c.contato])), [clientes]);
+
+  const colunasQuadro = useMemo(() => {
+    const base = COLUNAS_QUADRO.map((col) => {
+      const itens = itemsOrdenados.filter((r) => r.status === col.status);
+      return { ...col, itens, soma: itens.reduce((acc, r) => acc + (r.valorRenovacao || 0), 0) };
+    });
+    const cancelados = itemsOrdenados.filter((r) => r.status === "Cancelado");
+    if (cancelados.length > 0) {
+      base.push({
+        status: "Cancelado",
+        titulo: "Cancelado",
+        cor: "bg-muted-foreground/50",
+        itens: cancelados,
+        soma: cancelados.reduce((acc, r) => acc + (r.valorRenovacao || 0), 0),
+      });
+    }
+    return base;
+  }, [itemsOrdenados]);
+
+  const nomeMes = new Date().toLocaleString("pt-BR", { month: "long" });
+
+  // 8. Renderização
   return (
     <Layout>
-      <div className="p-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Renovação</h1>
-            <p className="text-muted-foreground">Acompanhe renovações de serviços</p>
-          </div>
-          <div className="flex gap-2 items-end">
-            <NotificationButton onClick={() => setNotificationsOpen(true)} filterBy={["renovacao"]} />
-            
-            {/* NOVO: Botão de Sincronizar Tarefas */}
-            <Button 
-              variant="outline" 
-              onClick={handleSincronizarTarefas} 
-              disabled={isSyncing || renovacoes.length === 0}
-              title="Validar e gerar tarefas faltantes"
-            >
-              <RefreshCw className={`mr-2 h-4 w-4 ${isSyncing ? "animate-spin" : ""}`} />
-              Sincronizar Tarefas
-            </Button>
+      <PageContent>
+        <PageHeader
+          title="Renovação"
+          subtitle="Renovações anuais dos clientes, do aviso ao pagamento"
+          actions={
+            <>
+              <Button
+                variant="outline"
+                onClick={handleSincronizarTarefas}
+                disabled={isSyncing || renovacoes.length === 0}
+                title="Validar e gerar tarefas faltantes"
+              >
+                <RefreshCw className={isSyncing ? "animate-spin" : ""} />
+                Sincronizar tarefas
+              </Button>
+              <ExportMenu onPdf={handleGeneratePDF} onExcel={handleGenerateExcel} disabled={filteredItems.length === 0} />
+              <Button
+                onClick={() => {
+                  resetForm();
+                  setIsDialogOpen(true);
+                }}
+              >
+                <Plus />
+                Nova renovação
+              </Button>
+            </>
+          }
+        />
 
-            <Button variant="outline" onClick={handleGeneratePDF} disabled={filteredItems.length === 0}>
-              <Download className="mr-2 h-4 w-4" />
-              Baixar PDF
-            </Button>
-            <Button variant="outline" onClick={handleGenerateExcel} disabled={filteredItems.length === 0}>
-              <FileSpreadsheet className="mr-2 h-4 w-4" />
-              Baixar Excel
-            </Button>
-            <Dialog
-              open={isDialogOpen}
-              onOpenChange={(open) => {
-                setIsDialogOpen(open);
-                if (!open) resetForm();
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Nova Renovação
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-w-2xl" onCloseAutoFocus={(e) => e.preventDefault()}>
-                <DialogHeader>
-                  <DialogTitle>{editingItem ? "Editar" : "Nova"} Renovação</DialogTitle>
-                </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="clienteId">Cliente</Label>
-                    <SelectClienteComBusca
-                      clientes={(() => {
-                        const clientesFiltrados = clientes.filter((c) => {
-                          if (!editingItem) return !clientesComRenovacao.has(c.id);
-                          return !clientesComRenovacao.has(c.id) || c.id === editingItem.clienteId;
-                        });
-                        return [...clientesFiltrados].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
-                      })()}
-                      value={formData.clienteId}
-                      onValueChange={(value) => setFormData({ ...formData, clienteId: value })}
-                      placeholder="Selecione um cliente"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="dataRenovacao">Data de Renovação</Label>
-                      <Input
-                        id="dataRenovacao"
-                        type="date"
-                        value={formData.dataRenovacao}
-                        onChange={(e) => setFormData({ ...formData, dataRenovacao: e.target.value })}
-                        required
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="valorRenovacao">Valor da Renovação</Label>
-                      <Input
-                        id="valorRenovacao"
-                        type="number"
-                        step="0.01"
-                        value={formData.valorRenovacao}
-                        onChange={(e) => setFormData({ ...formData, valorRenovacao: e.target.value })}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="status">Status</Label>
-                    <Select
-                      value={formData.status}
-                      onValueChange={(value: Renovacao["status"]) =>
-                        setFormData({
-                          ...formData,
-                          status: value,
-                          parcela: value === "Parcelado" ? formData.parcela : null,
-                        })
-                      }
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="Pendente">Pendente</SelectItem>
-                        <SelectItem value="Avisado">Avisado</SelectItem>
-                        <SelectItem value="Em Negociação">Em Negociação</SelectItem>
-                        <SelectItem value="Parcelado">Parcelado</SelectItem>
-                        <SelectItem value="Renovado">Renovado</SelectItem>
-                        <SelectItem value="Cancelado">Cancelado</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  {formData.status === "Parcelado" && (
-                    <div className="space-y-2">
-                      <Label htmlFor="parcela">Parcela</Label>
-                      <Select
-                        value={formData.parcela || ""}
-                        onValueChange={(value: "1 Vez" | "2 Vezes" | "3 Vezes") =>
-                          setFormData({ ...formData, parcela: value })
-                        }
-                        required={formData.status === "Parcelado"}
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Selecione a parcela" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="1 Vez">1 Vez</SelectItem>
-                          <SelectItem value="2 Vezes">2 Vezes</SelectItem>
-                          <SelectItem value="3 Vezes">3 Vezes</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    <Label htmlFor="observacoes">Observações</Label>
-                    <Textarea
-                      id="observacoes"
-                      value={formData.observacoes}
-                      onChange={(e) => setFormData({ ...formData, observacoes: e.target.value })}
-                      rows={3}
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
-                      Cancelar
-                    </Button>
-                    <Button type="submit">Salvar</Button>
-                  </div>
-                </form>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </div>
+        <StatStrip
+          items={[
+            { label: "Total no ciclo", value: formatarMoeda(totalGeral), sub: `${filteredItems.length} renovações` },
+            {
+              label: "Renovado",
+              value: formatarMoeda(totaisPorStatus.renovado),
+              tom: "positivo",
+              onClick: () => setFiltroStatus("Renovado"),
+            },
+            {
+              label: "Pendente",
+              value: formatarMoeda(totaisPorStatus.pendente + totaisPorStatus.avisado),
+              tom: "atencao",
+              sub: totaisPorStatus.avisado > 0 ? `${formatarMoeda(totaisPorStatus.avisado)} já avisado` : "Inclui avisados",
+              onClick: () => setFiltroStatus("Pendente"),
+            },
+            {
+              label: "Em negociação",
+              value: formatarMoeda(totaisPorStatus.negociacao),
+              tom: "info",
+              onClick: () => setFiltroStatus("Em Negociação"),
+            },
+            {
+              label: "Parcelado",
+              value: formatarMoeda(totaisPorStatus.parcelado),
+              tom: "info",
+              onClick: () => setFiltroStatus("Parcelado"),
+            },
+            {
+              label: `Vencem em ${nomeMes}`,
+              value: formatarMoeda(resumoMesAtual.pendentesValor),
+              tom: resumoMesAtual.pendentesQtd > 0 ? "negativo" : "padrao",
+              sub: `${resumoMesAtual.pendentesQtd} ${resumoMesAtual.pendentesQtd === 1 ? "pendente" : "pendentes"} · ${resumoMesAtual.pagasQtd} ${resumoMesAtual.pagasQtd === 1 ? "paga" : "pagas"}`,
+              title: `Pagas no mês: ${formatarMoeda(resumoMesAtual.pagasValor)}`,
+            },
+          ]}
+        />
 
         <FiltersBar
+          tabs={[
+            { value: "quadro", label: "Quadro" },
+            { value: "lista", label: "Lista" },
+          ]}
+          tabsValue={visao}
+          onTabsChange={(v) => trocarVisao(v as "quadro" | "lista")}
           searchTerm={searchTerm}
           onSearchTermChange={setSearchTerm}
-          searchPlaceholder="Buscar por cliente..."
+          searchPlaceholder="Cliente ou CNPJ"
           responsavelOptions={responsaveisDisponiveis}
           responsavelValue={searchResponsavel}
           onResponsavelChange={setSearchResponsavel}
-          dateStartLabel="Data Início"
-          dateEndLabel="Data Fim"
+          dateLabel="Renovação"
           dateStartValue={filtroDataInicio}
           dateEndValue={filtroDataFim}
           onDateStartChange={setFiltroDataInicio}
           onDateEndChange={setFiltroDataFim}
-          showStatus
-          statusValue={filtroStatus}
-          statusOptions={[
-            { value: "todos", label: "Todos" },
-            { value: "Pendente", label: "Pendente" },
-            { value: "Avisado", label: "Avisado" },
-            { value: "Em Negociação", label: "Em Negociação" },
-            { value: "Parcelado", label: "Parcelado" },
-            { value: "Renovado", label: "Renovado" },
-            { value: "Cancelado", label: "Cancelado" },
-          ]}
-          onStatusChange={(value) => setFiltroStatus(value as Renovacao["status"] | "todos")}
+          extraFilters={
+            <FilterSelect
+              label="Status"
+              value={filtroStatus}
+              onChange={(value) => setFiltroStatus(value as Renovacao["status"] | "todos")}
+              options={[
+                { value: "todos", label: "Todos" },
+                { value: "Pendente", label: "Pendente" },
+                { value: "Avisado", label: "Avisado" },
+                { value: "Em Negociação", label: "Em negociação" },
+                { value: "Parcelado", label: "Parcelado" },
+                { value: "Renovado", label: "Renovado" },
+                { value: "Cancelado", label: "Cancelado" },
+              ]}
+            />
+          }
           orderValue={`${ordenacao.campo}-${ordenacao.direcao}`}
           orderOptions={[
-            { value: "clienteNome-asc", label: "Cliente (A-Z)" },
-            { value: "clienteNome-desc", label: "Cliente (Z-A)" },
-            { value: "dataRenovacao-asc", label: "Data (Mais recente)" },
-            { value: "dataRenovacao-desc", label: "Data (Mais antigo)" },
-            { value: "valorRenovacao-desc", label: "Valor (Maior)" },
-            { value: "valorRenovacao-asc", label: "Valor (Menor)" },
-            { value: "status-asc", label: "Status (A-Z)" },
-            { value: "status-desc", label: "Status (Z-A)" },
+            { value: "dataRenovacao-asc", label: "Renovação (mais próxima)" },
+            { value: "dataRenovacao-desc", label: "Renovação (mais distante)" },
+            { value: "clienteNome-asc", label: "Cliente (A–Z)" },
+            { value: "clienteNome-desc", label: "Cliente (Z–A)" },
+            { value: "valorRenovacao-desc", label: "Valor (maior)" },
+            { value: "valorRenovacao-asc", label: "Valor (menor)" },
+            { value: "status-asc", label: "Status (A–Z)" },
+            { value: "status-desc", label: "Status (Z–A)" },
           ]}
           onOrderChange={(value) => {
             const [campo, direcao] = value.split("-") as [
               "clienteNome" | "dataRenovacao" | "valorRenovacao" | "status",
-              "asc" | "desc"
+              "asc" | "desc",
             ];
             setOrdenacao({ campo, direcao });
           }}
           totalItems={totalItems}
           itemsPerPage={itemsPerPage}
           onItemsPerPageChange={(value) => setItemsPerPage(Number(value))}
+          showItemsPerPage={visao === "lista"}
           showClear={
-            !!(
-              filtroDataInicio ||
-              filtroDataFim ||
-              filtroStatus !== "todos" ||
-              searchResponsavel !== "todos"
-            )
+            !!(searchTerm || filtroDataInicio || filtroDataFim || filtroStatus !== "todos" || searchResponsavel !== "todos")
           }
           onClear={() => {
+            setSearchTerm("");
             setFiltroDataInicio("");
             setFiltroDataFim("");
             setFiltroStatus("todos");
@@ -868,257 +973,397 @@ const handleEditHistorico = async (renovacaoItem: Renovacao, historicoId: string
           }}
         />
 
-{/* === BANNERS DE TOTAIS === */}
-        <div className="mb-4 grid gap-4 md:grid-cols-2">
-          
-          {/* Banner 1: Total Geral (O que você já tinha) */}
-          <div className="rounded-lg bg-primary p-4 text-primary-foreground">
-            <p className="text-lg font-semibold">
-              Total de Renovações: R$ {totalGeral.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-            </p>
-            <div className="mt-3 pt-3 border-t border-primary-foreground/20 text-xs space-y-1">
-              <p>Renovado: R$ {totaisPorStatus.renovado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
-              <p>Pendente: R$ {totaisPorStatus.pendente.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
-              <p>Em Negociação: R$ {totaisPorStatus.negociacao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
-              <p>Parcelados: R$ {totaisPorStatus.parcelado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
-              {totaisPorStatus.avisado > 0 && (
-                <p>Avisado: R$ {totaisPorStatus.avisado.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
-              )}
-            </div>
-          </div>
-
-         {/* Banner 2: Resumo do Mês Atual */}
-          <div className="rounded-lg bg-destructive p-4 text-white shadow-sm flex flex-col justify-between">
-            <div>
-              <p className="text-lg font-semibold mb-1">
-                Resumo de {new Date().toLocaleString('pt-BR', { month: 'long' }).replace(/^\w/, c => c.toUpperCase())}
-              </p>
-              <p className="text-sm border-b border-white/20 pb-3 opacity-90">
-                Acompanhamento das renovações do ciclo atual.
-              </p>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-4 mt-3">
-              <div>
-                <p className="text-xs font-medium opacity-80 uppercase tracking-wider mb-1">
-                  Pendentes ({resumoMesAtual.pendentesQtd})
-                </p>
-                <p className="text-lg font-bold">
-                  R$ {resumoMesAtual.pendentesValor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium opacity-80 uppercase tracking-wider mb-1">
-                  Pagas ({resumoMesAtual.pagasQtd})
-                </p>
-                <p className="text-lg font-bold text-emerald-300">
-                  R$ {resumoMesAtual.pagasValor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                </p>
-              </div>
-            </div>
-          </div>
-          
-        </div>
-
-        <div className="rounded-md border">
-          <table className="w-full">
-            <thead className="bg-muted/50">
-              <tr>
-                <th className="p-3 text-left text-sm font-medium">Cliente</th>
-                <th className="p-3 text-left text-sm font-medium">CNPJ</th>
-                <th className="p-3 text-left text-sm font-medium">Data Renovação</th>
-                <th className="p-3 text-left text-sm font-medium">Valor</th>
-                <th className="p-3 text-left text-sm font-medium">Status</th>
-                <th className="p-3 text-left text-sm font-medium">Ações</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedItems.map((item) => (
-                <tr key={item.id} className="border-t">
-                  <td className="p-3">{item.clienteNome}</td>
-                  <td className="p-3">{item.clienteCNPJ}</td>
-                  <td className="p-3">{formatarDataBR(item.dataRenovacao)}</td>
-                  <td className="p-3">
-                    R$ {item.valorRenovacao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </td>
-                  <td className="p-3">
-                    <div className="flex gap-2">
-                        <StatusSelect
-                            item={item}
-                            onUpdateStatus={async (id, data) => {
-                              const novoStatus = data.status;
-                              const statusAnterior = item.status;
-                              
-                              const isConcluido = novoStatus === "Renovado" || novoStatus === "Parcelado";
-                              const wasConcluido = statusAnterior === "Renovado" || statusAnterior === "Parcelado";
-
-                              const parcelaString = novoStatus === "Parcelado" ? (data.parcela || "1 Vez") : "1 Vez";
-                              const numParcelas = parseInt(parcelaString.split(" ")[0]) || 1;
-
-                              if (isConcluido && !wasConcluido) {
-                                // 1. AÇÃO: CONCLUIR (Pendente para Parcelado/Renovado -> Cria histórico e avança o ano)
-                                const hoje = new Date();
-                                hoje.setHours(0, 0, 0, 0);
-                                const hojeStr = hoje.toISOString().split("T")[0];
-                                const vencimentoOriginal = new Date(item.dataRenovacao + "T00:00:00");
-                                const emDia = hoje <= vencimentoOriginal;
-
-                                const novoRegistroHistorico = {
-                                  id: `${item.id}-${item.dataRenovacao}-${Date.now()}`,
-                                  dataVencimento: item.dataRenovacao,
-                                  dataPagamento: hojeStr,
-                                  emDia,
-                                };
-
-                                const novoVencimento = adicionarAno(item.dataRenovacao);
-                                const historicoAtualizado = [...(item.historicoPagamentos || []), novoRegistroHistorico];
-
-                                const safeData = {
-                                  ...data,
-                                  clienteCNPJ: item.clienteCNPJ || "",
-                                  observacoes: item.observacoes || "",
-                                  historicoPagamentos: historicoAtualizado,
-                                  dataRenovacao: novoVencimento,
-                                  updatedAt: new Date().toISOString()
-                                };
-
-                                await updateRenovacao(id, safeData as any);
-
-                                await createRenovacaoTasks(
-                                  numParcelas, item.valorRenovacao, item.dataRenovacao, 
-                                  item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
-                                );
-
-                                toast({ 
-                                  title: "Renovação registrada no histórico!", 
-                                  description: `Próximo vencimento geral: ${formatarDataBR(novoVencimento)}` 
-                                });
-                              } 
-                              else if (!isConcluido && wasConcluido) {
-                                // 2. AÇÃO: DESFAZER (Parcelado/Renovado para Pendente -> Remove do histórico e volta o ano)
-                                const historicoAtualizado = [...(item.historicoPagamentos || [])];
-                                if (historicoAtualizado.length > 0) {
-                                  historicoAtualizado.sort((a, b) => new Date(b.dataVencimento).getTime() - new Date(a.dataVencimento).getTime());
-                                  historicoAtualizado.shift(); 
-                                }
-
-                                const dataVencimentoAnterior = removerAno(item.dataRenovacao);
-
-                                const safeData = {
-                                  ...data,
-                                  clienteCNPJ: item.clienteCNPJ || "",
-                                  observacoes: item.observacoes || "",
-                                  historicoPagamentos: historicoAtualizado,
-                                  dataRenovacao: dataVencimentoAnterior,
-                                  updatedAt: new Date().toISOString()
-                                };
-
-                                await updateRenovacao(id, safeData as any);
-
-                                await createRenovacaoTasks(
-                                  1, item.valorRenovacao, dataVencimentoAnterior,
-                                  item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
-                                );
-
-                                toast({ 
-                                  title: "Renovação desfeita", 
-                                  description: "O vencimento e o histórico retornaram para o ciclo anterior." 
-                                });
-                              } 
-                              else if (isConcluido && wasConcluido && novoStatus !== statusAnterior) {
-                                // 3. TRANSIÇÃO: PARCELADO <-> RENOVADO (Não muda o ano da tabela, só limpa as parcelas futuras)
-                                const safeData = { ...data, clienteCNPJ: item.clienteCNPJ || "", observacoes: item.observacoes || "" };
-                                await updateRenovacao(id, safeData as any);
-
-                                // Como o ano já havia sido avançado quando mudou para "Parcelado", usamos o ano original para as tarefas
-                                const dataBaseOriginal = removerAno(item.dataRenovacao);
-
-                                await createRenovacaoTasks(
-                                  numParcelas, item.valorRenovacao, dataBaseOriginal,
-                                  item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
-                                );
-
-                                toast({ title: "Modo de renovação quitado/atualizado!" });
-                              }
-                              else {
-                                // 4. AÇÃO: APENAS ATUALIZAR STATUS COMUNS
-                                const safeData = { ...data, clienteCNPJ: item.clienteCNPJ || "", observacoes: item.observacoes || "" };
-                                await updateRenovacao(id, safeData as any);
-
-                                await createRenovacaoTasks(
-                                  numParcelas, item.valorRenovacao, item.dataRenovacao,
-                                  item.observacoes || "", item.clienteId, item.clienteNome, novoStatus, true
-                                );
-
-                                toast({ title: "Status atualizado!" });
-                              }
-                            }}
-                            onStatusChange={refresh}
-                            statusOptions={STATUS_OPTIONS}
-                          />
+        {visao === "quadro" ? (
+          <div className="overflow-x-auto pb-2">
+            <div
+              className="grid gap-3"
+              style={{ gridTemplateColumns: `repeat(${colunasQuadro.length}, minmax(220px, 1fr))` }}
+            >
+              {colunasQuadro.map((col) => (
+                <section
+                  key={col.status}
+                  aria-label={`${col.titulo}: ${col.itens.length}`}
+                  className="flex min-h-[320px] flex-col rounded-lg bg-column p-2"
+                >
+                  <header className="px-1.5 pb-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      <span aria-hidden="true" className={cn("h-2.5 w-2.5 shrink-0 rounded-full", col.cor)} />
+                      <h2 className="whitespace-nowrap text-[13px] font-bold">{col.titulo}</h2>
+                      <span className="rounded bg-card px-1.5 text-xs font-semibold tabular-nums text-muted-foreground">
+                        {col.itens.length}
+                      </span>
                     </div>
-                  </td>
-                  <td className="p-3">
-                   <td className="p-3">
-                      <div className="flex gap-2">
-                        {/* NOVO: Botão de Histórico adicionado aqui */}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setSelectedItemHistorico(item);
-                            setHistoricoDialogOpen(true);
-                          }}
-                          title="Ver histórico de renovações"
-                        >
-                          <History className="h-4 w-4" />
-                        </Button>
-
-                        {/* Botões que você já tinha */}
-                        <Button size="sm" variant="ghost" onClick={() => handleEdit(item)}>
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => handleDelete(item.id)}>
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    </td>
-                  </td>
-                </tr>
+                    <div className="mt-0.5 pl-[18px] text-xs font-semibold tabular-nums text-muted-foreground">
+                      {formatarMoeda(col.soma)}
+                    </div>
+                  </header>
+                  <div className="flex flex-col gap-2">
+                    {col.itens.map((item) => (
+                      <CartaoRenovacao
+                        key={item.id}
+                        item={item}
+                        contato={contatoPorCliente.get(item.clienteId)}
+                        ocupado={movendoId === item.id}
+                        onMover={(status, parcela) => moverPara(item, status, parcela)}
+                        onHistorico={() => {
+                          setSelectedItemHistorico(item);
+                          setHistoricoDialogOpen(true);
+                        }}
+                        onEditar={() => handleEdit(item)}
+                        onExcluir={() => handleDelete(item.id)}
+                      />
+                    ))}
+                    {col.itens.length === 0 && (
+                      <p className="rounded-md border border-dashed px-3 py-6 text-center text-xs text-muted-foreground">
+                        Nenhuma renovação
+                      </p>
+                    )}
+                  </div>
+                </section>
               ))}
-            </tbody>
-          </table>
-          {filteredItems.length === 0 && (
-            <div className="p-8 text-center text-muted-foreground">
-              Nenhuma renovação encontrada
             </div>
-          )}
-          <PaginationControls
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={goToPage}
-            onNext={nextPage}
-            onPrevious={previousPage}
-            startIndex={startIndex}
-            endIndex={endIndex}
-            totalItems={totalItems}
-            itemLabel="renovações"
-          />
-        </div>
-        <NotificationPanel
-          isOpen={notificationsOpen}
-          onToggle={() => setNotificationsOpen(!notificationsOpen)}
-          filterBy={["renovacao"]}
-        />
-      </div>
+          </div>
+        ) : (
+          <ListCard>
+            <ListScroll minWidth={960}>
+              <thead>
+                <tr>
+                  <Th>Cliente</Th>
+                  <Th>Renovação</Th>
+                  <Th align="right">Valor</Th>
+                  <Th>Status</Th>
+                  <Th align="right"><span className="sr-only">Ações</span></Th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedItems.map((item) => {
+                  const proximo = PROXIMO_PASSO[item.status];
+                  return (
+                    <Tr key={item.id}>
+                      <Td>
+                        <ClienteCell nome={item.clienteNome} detalhe={item.clienteCNPJ} />
+                      </Td>
+                      <Td>
+                        <DueDate data={item.dataRenovacao} resolvido={item.status === "Renovado"} textoResolvido="próxima renovação" />
+                      </Td>
+                      <Td align="right" className="font-semibold">{formatarMoeda(item.valorRenovacao)}</Td>
+                      <Td>
+                        <StatusSelect
+                          item={item}
+                          onUpdateStatus={(id, data) => atualizarStatusRenovacao(item, id, data)}
+                          onStatusChange={refresh}
+                          statusOptions={STATUS_OPTIONS}
+                        />
+                      </Td>
+                      <Td>
+                        <RowActions>
+                          {proximo && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="mr-1.5"
+                              disabled={movendoId === item.id}
+                              onClick={() => moverPara(item, proximo.status)}
+                            >
+                              {proximo.rotulo}
+                            </Button>
+                          )}
+                          <IconLink
+                            icon={MessageCircle}
+                            label={`WhatsApp de ${item.clienteNome}`}
+                            href={linkWhatsApp(contatoPorCliente.get(item.clienteId), mensagemRenovacao(item))}
+                          />
+                          <IconAction
+                            icon={History}
+                            label="Ver histórico de renovações"
+                            onClick={() => {
+                              setSelectedItemHistorico(item);
+                              setHistoricoDialogOpen(true);
+                            }}
+                          />
+                          <IconAction icon={Pencil} label="Editar" onClick={() => handleEdit(item)} />
+                          <IconAction icon={Trash2} label="Excluir" tom="perigo" onClick={() => handleDelete(item.id)} />
+                        </RowActions>
+                      </Td>
+                    </Tr>
+                  );
+                })}
+                {filteredItems.length === 0 && <EmptyRow colSpan={5}>Nenhuma renovação encontrada com esses filtros.</EmptyRow>}
+              </tbody>
+              {filteredItems.length > 0 && (
+                <tfoot>
+                  <tr className="border-t bg-subtle font-bold">
+                    <Td colSpan={2}>Total ({filteredItems.length})</Td>
+                    <Td align="right">{formatarMoeda(filteredItems.reduce((acc, r) => acc + (r.valorRenovacao || 0), 0))}</Td>
+                    <Td colSpan={2} />
+                  </tr>
+                </tfoot>
+              )}
+            </ListScroll>
+            <PaginationControls
+              currentPage={currentPage}
+              totalPages={totalPages}
+              onPageChange={goToPage}
+              onNext={nextPage}
+              onPrevious={previousPage}
+              startIndex={startIndex}
+              endIndex={endIndex}
+              totalItems={totalItems}
+              itemLabel="renovações"
+            />
+          </ListCard>
+        )}
+      </PageContent>
+
+      <Dialog
+        open={isDialogOpen}
+        onOpenChange={(open) => {
+          setIsDialogOpen(open);
+          if (!open) resetForm();
+        }}
+      >
+        <DialogContent className="max-w-2xl" onCloseAutoFocus={(e) => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle>{editingItem ? "Editar renovação" : "Nova renovação"}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="clienteId">Cliente</Label>
+              <SelectClienteComBusca
+                clientes={(() => {
+                  const clientesFiltrados = clientes.filter((c) => {
+                    if (!editingItem) return !clientesComRenovacao.has(c.id);
+                    return !clientesComRenovacao.has(c.id) || c.id === editingItem.clienteId;
+                  });
+                  return [...clientesFiltrados].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" }));
+                })()}
+                value={formData.clienteId}
+                onValueChange={(value) => setFormData({ ...formData, clienteId: value })}
+                placeholder="Selecione um cliente"
+              />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="dataRenovacao">Data de renovação</Label>
+                <Input
+                  id="dataRenovacao"
+                  type="date"
+                  value={formData.dataRenovacao}
+                  onChange={(e) => setFormData({ ...formData, dataRenovacao: e.target.value })}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="valorRenovacao">Valor da renovação</Label>
+                <Input
+                  id="valorRenovacao"
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  value={formData.valorRenovacao}
+                  onChange={(e) => setFormData({ ...formData, valorRenovacao: e.target.value })}
+                  required
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="status">Status</Label>
+              <Select
+                value={formData.status}
+                onValueChange={(value: Renovacao["status"]) =>
+                  setFormData({
+                    ...formData,
+                    status: value,
+                    parcela: value === "Parcelado" ? formData.parcela : null,
+                  })
+                }
+              >
+                <SelectTrigger id="status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Pendente">Pendente</SelectItem>
+                  <SelectItem value="Avisado">Avisado</SelectItem>
+                  <SelectItem value="Em Negociação">Em Negociação</SelectItem>
+                  <SelectItem value="Parcelado">Parcelado</SelectItem>
+                  <SelectItem value="Renovado">Renovado</SelectItem>
+                  <SelectItem value="Cancelado">Cancelado</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {formData.status === "Parcelado" && (
+              <div className="space-y-2">
+                <Label htmlFor="parcela">Parcela</Label>
+                <Select
+                  value={formData.parcela || ""}
+                  onValueChange={(value: "1 Vez" | "2 Vezes" | "3 Vezes") => setFormData({ ...formData, parcela: value })}
+                  required={formData.status === "Parcelado"}
+                >
+                  <SelectTrigger id="parcela">
+                    <SelectValue placeholder="Selecione a parcela" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1 Vez">1 Vez</SelectItem>
+                    <SelectItem value="2 Vezes">2 Vezes</SelectItem>
+                    <SelectItem value="3 Vezes">3 Vezes</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <div className="space-y-2">
+              <Label htmlFor="observacoes">Observações</Label>
+              <Textarea
+                id="observacoes"
+                value={formData.observacoes}
+                onChange={(e) => setFormData({ ...formData, observacoes: e.target.value })}
+                rows={3}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
+                Cancelar
+              </Button>
+              <Button type="submit">Salvar</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {ConfirmationDialogComponent}
-        <HistoricoPagamentosDialog
-            isOpen={historicoDialogOpen}
-            onOpenChange={setHistoricoDialogOpen}
-            item={selectedItemHistorico}
-            onDeleteHistorico={handleDeleteHistorico}
-            onEditHistorico={handleEditHistorico}
-          />
-        </Layout>
+      <HistoricoPagamentosDialog
+        isOpen={historicoDialogOpen}
+        onOpenChange={setHistoricoDialogOpen}
+        item={selectedItemHistorico}
+        onDeleteHistorico={handleDeleteHistorico}
+        onEditHistorico={handleEditHistorico}
+      />
+    </Layout>
+  );
+}
+
+const COLUNAS_QUADRO: { status: StatusRenovacao; titulo: string; cor: string }[] = [
+  { status: "Pendente", titulo: "Pendente", cor: "bg-tone-amber" },
+  { status: "Avisado", titulo: "Avisado", cor: "bg-tone-stone" },
+  { status: "Em Negociação", titulo: "Em negociação", cor: "bg-tone-blue" },
+  { status: "Parcelado", titulo: "Parcelado", cor: "bg-tone-sky" },
+  { status: "Renovado", titulo: "Renovado", cor: "bg-tone-green" },
+];
+
+/** Botão de próximo passo de cada coluna do quadro. */
+const PROXIMO_PASSO: Partial<Record<StatusRenovacao, { status: StatusRenovacao; rotulo: string }>> = {
+  Pendente: { status: "Avisado", rotulo: "Marcar como avisado" },
+  Avisado: { status: "Em Negociação", rotulo: "Registrar acordo" },
+  "Em Negociação": { status: "Renovado", rotulo: "Marcar renovado" },
+  Parcelado: { status: "Renovado", rotulo: "Quitar" },
+};
+
+const OPCOES_MOVER: { status: StatusRenovacao; parcela?: Renovacao["parcela"]; rotulo: string }[] = [
+  { status: "Pendente", rotulo: "Pendente" },
+  { status: "Avisado", rotulo: "Avisado" },
+  { status: "Em Negociação", rotulo: "Em negociação" },
+  { status: "Parcelado", parcela: "1 Vez", rotulo: "Parcelado (1 vez)" },
+  { status: "Parcelado", parcela: "2 Vezes", rotulo: "Parcelado (2 vezes)" },
+  { status: "Parcelado", parcela: "3 Vezes", rotulo: "Parcelado (3 vezes)" },
+  { status: "Renovado", rotulo: "Renovado" },
+  { status: "Cancelado", rotulo: "Cancelado" },
+];
+
+/** dd/mm no ano corrente; dd/mm/aa nos demais. */
+function dataCurta(data: string) {
+  const [ano, mes, dia] = (data || "").split("-");
+  if (!ano || !mes || !dia) return formatarDataBR(data);
+  return ano === String(new Date().getFullYear()) ? `${dia}/${mes}` : `${dia}/${mes}/${ano.slice(2)}`;
+}
+
+function mensagemRenovacao(item: Renovacao) {
+  return `Olá, ${item.clienteNome}! Sua renovação anual vence em ${formatarDataBR(item.dataRenovacao)} (${formatarMoeda(item.valorRenovacao)}).`;
+}
+
+function CartaoRenovacao({
+  item,
+  contato,
+  ocupado,
+  onMover,
+  onHistorico,
+  onEditar,
+  onExcluir,
+}: {
+  item: Renovacao;
+  contato?: string;
+  ocupado: boolean;
+  onMover: (status: StatusRenovacao, parcela?: Renovacao["parcela"]) => void;
+  onHistorico: () => void;
+  onEditar: () => void;
+  onExcluir: () => void;
+}) {
+  const dias = diasAte(item.dataRenovacao);
+  const proximo = PROXIMO_PASSO[item.status];
+  const resolvido = item.status === "Renovado" || item.status === "Cancelado";
+
+  return (
+    <article className={cn("rounded-md border bg-card p-3 text-[13px] shadow-[0_1px_0_rgba(0,0,0,0.03)]", ocupado && "opacity-60")}>
+      <div className="flex items-start gap-1">
+        <h3 className="min-w-0 flex-1 truncate font-semibold" title={item.clienteNome}>
+          {item.clienteNome}
+        </h3>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <IconAction icon={MoreHorizontal} label={`Mais ações de ${item.clienteNome}`} className="-mr-1.5 -mt-1.5 h-7 w-7" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>Mover para</DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {OPCOES_MOVER.map((op) => {
+                  const atual = item.status === op.status && (op.status !== "Parcelado" || (item.parcela || "1 Vez") === op.parcela);
+                  return (
+                    <DropdownMenuItem key={op.rotulo} disabled={atual} onSelect={() => onMover(op.status, op.parcela ?? null)}>
+                      {op.rotulo}
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={onHistorico}>
+              <History />
+              Histórico
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onEditar}>
+              <Pencil />
+              Editar
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onExcluir} className="text-danger focus:text-danger">
+              <Trash2 />
+              Excluir
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {item.clienteCNPJ && <div className="text-xs tabular-nums text-muted-foreground">{item.clienteCNPJ}</div>}
+      <div className="mt-2 flex items-baseline justify-between gap-2">
+        <span className="text-[15px] font-bold tabular-nums">{formatarMoeda(item.valorRenovacao)}</span>
+        {item.status === "Parcelado" && <StatusChip tom="blue">{item.parcela || "1 Vez"}</StatusChip>}
+      </div>
+      <div className="mt-1 text-xs tabular-nums">
+        <span className="text-muted-foreground">Renova em {dataCurta(item.dataRenovacao)}</span>
+        {dias !== null && !resolvido && (
+          <>
+            <span className="text-muted-foreground"> · </span>
+            <span className={CLASSE_TOM_PRAZO[tomPrazo(dias)]}>{textoPrazo(dias)}</span>
+          </>
+        )}
+      </div>
+      {(proximo || contato) && (
+        <div className="mt-3 flex items-center gap-1.5">
+          {proximo && (
+            <Button variant="outline" size="sm" className="h-7 flex-1 px-2 text-xs" disabled={ocupado} onClick={() => onMover(proximo.status)}>
+              {proximo.rotulo}
+            </Button>
+          )}
+          <IconLink icon={MessageCircle} label={`WhatsApp de ${item.clienteNome}`} href={linkWhatsApp(contato, mensagemRenovacao(item))} />
+        </div>
+      )}
+    </article>
   );
 }

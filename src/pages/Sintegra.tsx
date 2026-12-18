@@ -9,14 +9,11 @@ import { useConfirmationDialog } from "@/components/ConfirmationDialog";
 import { Sintegra } from "@/types/crm";
 import {
   Plus,
-  Edit,
+  Pencil,
   Trash2,
-  Clock3,
-  CheckCircle,
-  XCircle,
   History,
+  Copy,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -34,11 +31,19 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { NotificationButton } from "@/components/NotificationButton";
-import { NotificationPanel } from "@/components/NotificationPanel";
+import { Checkbox } from "@/components/ui/checkbox";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { StatStrip } from "@/components/app/StatStrip";
+import { StatusChip } from "@/components/app/StatusChip";
+import { DueDate } from "@/components/app/DueDate";
+import { BatchBar, ClienteCell, EmptyRow, ListCard, ListScroll, Td, Th, Tr } from "@/components/app/ListTable";
+import { IconAction, RowActions } from "@/components/app/RowActions";
+import { useSelecao } from "@/hooks/useSelecao";
+import { useFiltroDaRota } from "@/hooks/useFiltroDaRota";
+import { diasAte } from "@/lib/prazo";
 import { usePagination } from "@/hooks/usePagination";
 import { PaginationControls } from "@/components/PaginationControls";
-import { cn, formatarDataBR, matchesClienteSearch } from "@/lib/utils";
+import { formatarDataBR, matchesClienteSearch } from "@/lib/utils";
 import { FiltersBar } from "@/components/FiltersBar";
 import { HistoricoAtividadesDialog } from "@/components/HistoricoAtividadesDialog";
 import { calcularStatusSintegra } from "@/lib/sintegra";
@@ -67,27 +72,6 @@ const removerMes = (data: string) => {
 
 const formatarISO = (date: Date) => date.toISOString().split("T")[0];
 
-const STATUS_META: Record<
-  Sintegra["status"],
-  { label: string; className: string; icon: LucideIcon }
-> = {
-  Pendente: {
-    label: "Pendente",
-    className: "bg-warning/10 text-warning hover:bg-warning/20",
-    icon: Clock3,
-  },
-  Concluído: {
-    label: "Concluído",
-    className: "bg-success/10 text-success hover:bg-success/20",
-    icon: CheckCircle,
-  },
-  Vencido: {
-    label: "Vencido",
-    className: "bg-destructive/10 text-destructive hover:bg-destructive/20",
-    icon: XCircle,
-  },
-};
-
 export default function SintegraPage() {
   const { clientes } = useClientes();
   const { servicos, updateServico } = useServicos();
@@ -114,7 +98,6 @@ export default function SintegraPage() {
   }>({ campo: "dataPrazo", direcao: "asc" });
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Sintegra | null>(null);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [historicoDialogOpen, setHistoricoDialogOpen] = useState(false);
   const [selectedItemHistorico, setSelectedItemHistorico] =
     useState<Sintegra | null>(null);
@@ -487,7 +470,7 @@ export default function SintegraPage() {
     }
   };
 
-  const filteredItems = useMemo(() => {
+  const itensSemStatus = useMemo(() => {
     return sintegras.filter((item) => {
       const cliente = clientes.find((c) => c.id === item.clienteId);
 
@@ -515,13 +498,7 @@ export default function SintegraPage() {
         matchesData = itemData >= inicio && itemData <= fim;
       }
 
-      // 📊 Status
-      const matchesStatus =
-        filtroStatus === "todos" || item.status === filtroStatus;
-
-      return (
-        matchesSearch && matchesResponsavel && matchesData && matchesStatus
-      );
+      return matchesSearch && matchesResponsavel && matchesData;
     });
   }, [
     sintegras,
@@ -530,8 +507,13 @@ export default function SintegraPage() {
     searchResponsavel,
     filtroDataInicio,
     filtroDataFim,
-    filtroStatus,
   ]);
+
+  // 📊 Status
+  const filteredItems = useMemo(
+    () => itensSemStatus.filter((item) => filtroStatus === "todos" || item.status === filtroStatus),
+    [itensSemStatus, filtroStatus],
+  );
 
   // Aplicar ordenação
   const itemsOrdenados = useMemo(() => {
@@ -575,188 +557,257 @@ export default function SintegraPage() {
     setItemsPerPage,
   } = usePagination(itemsOrdenados, 10);
 
+  useFiltroDaRota((filtro) => {
+    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
+  });
+
+  const cnpjPorCliente = useMemo(() => new Map(clientes.map((c) => [c.id, c.cnpj])), [clientes]);
+
+  const contagemStatus = useMemo(() => {
+    const contagem = { todos: itensSemStatus.length, Pendente: 0, Vencido: 0, Concluído: 0 };
+    itensSemStatus.forEach((s) => {
+      contagem[s.status] += 1;
+    });
+    return contagem;
+  }, [itensSemStatus]);
+
+  const resumo = useMemo(() => {
+    const pendentes = sintegras.filter((s) => s.status !== "Concluído");
+    const em7 = pendentes.filter((s) => {
+      const dias = diasAte(s.dataPrazo);
+      return dias !== null && dias <= 7;
+    });
+    return {
+      pendentes: pendentes.length,
+      em7,
+      concluidos: sintegras.filter((s) => s.status === "Concluído").length,
+    };
+  }, [sintegras]);
+
+  const selecao = useSelecao(paginatedItems.map((s) => s.id));
+  const [concluindoLote, setConcluindoLote] = useState(false);
+
+  const handleConcluirEmLote = async () => {
+    const itens = paginatedItems.filter((s) => selecao.estaSelecionado(s.id) && s.status !== "Concluído");
+    if (itens.length === 0) {
+      toast({ title: "Nenhum Sintegra pendente selecionado." });
+      return;
+    }
+    setConcluindoLote(true);
+    try {
+      for (const item of itens) {
+        await handleToggleAtividade(item);
+      }
+      selecao.limpar();
+    } finally {
+      setConcluindoLote(false);
+    }
+  };
+
+  const mesAtual = new Date().toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+
   return (
     <Layout>
-      <div className="p-8">
-        <div className="mb-8 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">Sintegra</h1>
-            <p className="text-muted-foreground">
-              Acompanhe obrigações fiscais SINTEGRA
-            </p>
-          </div>
-          <div className="flex gap-2 items-end">
-            <NotificationButton
-              onClick={() => setNotificationsOpen(true)}
-              filterBy={["sintegra"]}
-            />
-            <Dialog
-              open={isDialogOpen}
-              onOpenChange={(open) => {
-                setIsDialogOpen(open);
-                if (!open) resetForm();
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button>
-                  <Plus className="mr-2 h-4 w-4" />
-                  Novo Sintegra
-                </Button>
-              </DialogTrigger>
-              <DialogContent
-                className="max-w-2xl"
-                onCloseAutoFocus={(e) => e.preventDefault()}
+      <PageContent>
+        <PageHeader
+          title="Sintegra"
+          subtitle={`Obrigações SINTEGRA de ${mesAtual}`}
+          actions={
+              <Dialog
+                open={isDialogOpen}
+                onOpenChange={(open) => {
+                  setIsDialogOpen(open);
+                  if (!open) resetForm();
+                }}
               >
-                <DialogHeader>
-                  <DialogTitle>
-                    {editingItem ? "Editar" : "Novo"} Sintegra
-                  </DialogTitle>
-                </DialogHeader>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="clienteId">Cliente</Label>
-                    <SelectClienteComBusca
-                      clientes={(() => {
-                        const clientesFiltrados = clientes.filter((c) => {
-                          if (!editingItem) {
-                            // Novo registro: não exibir clientes que já possuem Sintegra
-                            return !clientesComSintegra.has(c.id);
-                          }
-                          // Edição: permitir o cliente atual mesmo que já tenha Sintegra
-                          return (
-                            !clientesComSintegra.has(c.id) ||
-                            c.id === editingItem.clienteId
-                          );
-                        });
-
-                        return [...clientesFiltrados].sort((a, b) =>
-                          a.nome.localeCompare(b.nome, "pt-BR", {
-                            sensitivity: "base",
-                          }),
-                        );
-                      })()}
-                      value={formData.clienteId}
-                      onValueChange={(value) =>
-                        setFormData({ ...formData, clienteId: value })
-                      }
-                      placeholder="Selecione um cliente"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
+                <DialogTrigger asChild>
+                  <Button>
+                    <Plus />
+                    Novo Sintegra
+                  </Button>
+                </DialogTrigger>
+                <DialogContent
+                  className="max-w-2xl"
+                  onCloseAutoFocus={(e) => e.preventDefault()}
+                >
+                  <DialogHeader>
+                    <DialogTitle>
+                      {editingItem ? "Editar Sintegra" : "Novo Sintegra"}
+                    </DialogTitle>
+                  </DialogHeader>
+                  <form onSubmit={handleSubmit} className="space-y-4">
                     <div className="space-y-2">
-                      <Label htmlFor="dataPrazo">Data do Prazo</Label>
-                      <Input
-                        id="dataPrazo"
-                        type="date"
-                        value={formData.dataPrazo}
-                        onChange={(e) =>
-                          setFormData({
-                            ...formData,
-                            dataPrazo: e.target.value,
-                          })
+                      <Label htmlFor="clienteId">Cliente</Label>
+                      <SelectClienteComBusca
+                        clientes={(() => {
+                          const clientesFiltrados = clientes.filter((c) => {
+                            if (!editingItem) {
+                              // Novo registro: não exibir clientes que já possuem Sintegra
+                              return !clientesComSintegra.has(c.id);
+                            }
+                            // Edição: permitir o cliente atual mesmo que já tenha Sintegra
+                            return (
+                              !clientesComSintegra.has(c.id) ||
+                              c.id === editingItem.clienteId
+                            );
+                          });
+
+                          return [...clientesFiltrados].sort((a, b) =>
+                            a.nome.localeCompare(b.nome, "pt-BR", {
+                              sensitivity: "base",
+                            }),
+                          );
+                        })()}
+                        value={formData.clienteId}
+                        onValueChange={(value) =>
+                          setFormData({ ...formData, clienteId: value })
                         }
-                        required
+                        placeholder="Selecione um cliente"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="dataPrazo">Data do Prazo</Label>
+                        <Input
+                          id="dataPrazo"
+                          type="date"
+                          value={formData.dataPrazo}
+                          onChange={(e) =>
+                            setFormData({
+                              ...formData,
+                              dataPrazo: e.target.value,
+                            })
+                          }
+                          required
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="status">Status</Label>
+                        <Select
+                          value={formData.status}
+                          onValueChange={(value: Sintegra["status"]) =>
+                            setFormData({ ...formData, status: value })
+                          }
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="Pendente">Pendente</SelectItem>
+                            <SelectItem value="Concluído">Concluído</SelectItem>
+                            <SelectItem value="Atrasado">Atrasado</SelectItem>
+                            <SelectItem value="Vencido">Vencido</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="acesso">
+                        Acesso (TeamViewer, AnyDesk, etc.)
+                      </Label>
+                      <Input
+                        id="acesso"
+                        value={formData.acesso}
+                        onChange={(e) =>
+                          setFormData({ ...formData, acesso: e.target.value })
+                        }
+                        placeholder="Ex: TeamViewer ID: 123456789"
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="status">Status</Label>
-                      <Select
-                        value={formData.status}
-                        onValueChange={(value: Sintegra["status"]) =>
-                          setFormData({ ...formData, status: value })
+                      <Label htmlFor="observacoes">Observações</Label>
+                      <Textarea
+                        id="observacoes"
+                        value={formData.observacoes}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            observacoes: e.target.value,
+                          })
                         }
-                      >
-                        <SelectTrigger>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="Pendente">Pendente</SelectItem>
-                          <SelectItem value="Concluído">Concluído</SelectItem>
-                          <SelectItem value="Atrasado">Atrasado</SelectItem>
-                          <SelectItem value="Vencido">Vencido</SelectItem>
-                        </SelectContent>
-                      </Select>
+                        rows={3}
+                        placeholder="Ex: Instalado no meu computador (PATRICK)"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Exemplo: Instalado no meu computador (PATRICK)
+                      </p>
                     </div>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="acesso">
-                      Acesso (TeamViewer, AnyDesk, etc.)
-                    </Label>
-                    <Input
-                      id="acesso"
-                      value={formData.acesso}
-                      onChange={(e) =>
-                        setFormData({ ...formData, acesso: e.target.value })
-                      }
-                      placeholder="Ex: TeamViewer ID: 123456789"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="observacoes">Observações</Label>
-                    <Textarea
-                      id="observacoes"
-                      value={formData.observacoes}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          observacoes: e.target.value,
-                        })
-                      }
-                      rows={3}
-                      placeholder="Ex: Instalado no meu computador (PATRICK)"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      Exemplo: Instalado no meu computador (PATRICK)
-                    </p>
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setIsDialogOpen(false)}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button type="submit">Salvar</Button>
-                  </div>
-                </form>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </div>
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsDialogOpen(false)}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button type="submit">Salvar</Button>
+                    </div>
+                  </form>
+                </DialogContent>
+              </Dialog>
+          }
+        />
+
+        <StatStrip
+          items={[
+            {
+              label: "Pendentes",
+              value: resumo.pendentes,
+              tom: resumo.pendentes > 0 ? "atencao" : "padrao",
+              onClick: () => setFiltroStatus("Pendente"),
+              title: "Mostrar pendentes",
+            },
+            {
+              label: "Prazo em até 7 dias",
+              value: resumo.em7.length,
+              tom: resumo.em7.length > 0 ? "negativo" : "padrao",
+              sub: resumo.em7.length
+                ? resumo.em7
+                    .slice(0, 2)
+                    .map((s) => s.clienteNome)
+                    .join(", ") + (resumo.em7.length > 2 ? ` e mais ${resumo.em7.length - 2}` : "")
+                : undefined,
+            },
+            {
+              label: "Concluídos",
+              value: resumo.concluidos,
+              tom: resumo.concluidos > 0 ? "positivo" : "padrao",
+              sub: "no mês",
+              onClick: () => setFiltroStatus("Concluído"),
+              title: "Mostrar concluídos",
+            },
+          ]}
+        />
 
         <FiltersBar
+          tabs={[
+            { value: "todos", label: "Todos", count: contagemStatus.todos },
+            { value: "Pendente", label: "Pendentes", count: contagemStatus.Pendente },
+            { value: "Vencido", label: "Vencidos", count: contagemStatus.Vencido },
+            { value: "Concluído", label: "Concluídos", count: contagemStatus["Concluído"] },
+          ]}
+          tabsValue={filtroStatus}
+          onTabsChange={(value) => setFiltroStatus(value as Sintegra["status"] | "todos")}
           searchTerm={searchTerm}
           onSearchTermChange={setSearchTerm}
-          searchPlaceholder="Buscar por nome ou CNPJ..."
+          searchPlaceholder="Cliente ou CNPJ"
           responsavelOptions={responsaveisDisponiveis}
           responsavelValue={searchResponsavel}
           onResponsavelChange={setSearchResponsavel}
-          dateStartLabel="Data Início"
-          dateEndLabel="Data Fim"
+          dateLabel="Prazo"
           dateStartValue={filtroDataInicio}
           dateEndValue={filtroDataFim}
           onDateStartChange={setFiltroDataInicio}
           onDateEndChange={setFiltroDataFim}
-          showStatus
-          statusValue={filtroStatus}
-          statusOptions={[
-            { value: "todos", label: "Todos" },
-            { value: "Pendente", label: "Pendente" },
-            { value: "Concluído", label: "Concluído" },
-            { value: "Vencido", label: "Vencido" },
-          ]}
-          onStatusChange={(value) =>
-            setFiltroStatus(value as Sintegra["status"] | "todos")
-          }
           orderValue={`${ordenacao.campo}-${ordenacao.direcao}`}
           orderOptions={[
-            { value: "clienteNome-asc", label: "Cliente (A-Z)" },
-            { value: "clienteNome-desc", label: "Cliente (Z-A)" },
-            { value: "dataPrazo-asc", label: "Data (Mais recente)" },
-            { value: "dataPrazo-desc", label: "Data (Mais antigo)" },
-            { value: "status-asc", label: "Status (A-Z)" },
-            { value: "status-desc", label: "Status (Z-A)" },
+            { value: "dataPrazo-asc", label: "Prazo (mais próximo)" },
+            { value: "dataPrazo-desc", label: "Prazo (mais distante)" },
+            { value: "clienteNome-asc", label: "Cliente (A–Z)" },
+            { value: "clienteNome-desc", label: "Cliente (Z–A)" },
+            { value: "status-asc", label: "Status (A–Z)" },
+            { value: "status-desc", label: "Status (Z–A)" },
           ]}
           onOrderChange={(value) => {
             const [campo, direcao] = value.split("-") as [
@@ -770,6 +821,7 @@ export default function SintegraPage() {
           onItemsPerPageChange={(value) => setItemsPerPage(Number(value))}
           showClear={
             !!(
+              searchTerm ||
               filtroDataInicio ||
               filtroDataFim ||
               filtroStatus !== "todos" ||
@@ -777,6 +829,7 @@ export default function SintegraPage() {
             )
           }
           onClear={() => {
+            setSearchTerm("");
             setFiltroDataInicio("");
             setFiltroDataFim("");
             setFiltroStatus("todos");
@@ -784,87 +837,81 @@ export default function SintegraPage() {
           }}
         />
 
-        <div className="rounded-md border">
-          <table className="w-full">
-            <thead className="bg-muted/50">
+        <ListCard>
+          <BatchBar
+            total={paginatedItems.length}
+            selecionados={selecao.quantidade}
+            onToggleAll={selecao.alternarTodos}
+            dica="Copie o ID de acesso e conecte direto no cliente"
+          >
+            <Button size="sm" onClick={handleConcluirEmLote} disabled={concluindoLote}>
+              {concluindoLote ? "Concluindo…" : "Marcar selecionados como concluídos"}
+            </Button>
+          </BatchBar>
+          <ListScroll>
+            <thead>
               <tr>
-                <th className="p-3 text-left text-sm font-medium">Cliente</th>
-                <th className="p-3 text-left text-sm font-medium">
-                  Data Prazo
-                </th>
-                <th className="p-3 text-left text-sm font-medium">Acesso</th>
-                <th className="p-3 text-left text-sm font-medium">Status</th>
-                <th className="p-3 text-left text-sm font-medium">Ações</th>
+                <Th className="w-10 pl-4"><span className="sr-only">Selecionar</span></Th>
+                <Th>Cliente</Th>
+                <Th>Prazo</Th>
+                <Th>Acesso remoto</Th>
+                <Th>Status</Th>
+                <Th align="right"><span className="sr-only">Ações</span></Th>
               </tr>
             </thead>
             <tbody>
-              {paginatedItems.map((item) => (
-                <tr key={item.id} className="border-t">
-                  <td className="p-3">{item.clienteNome}</td>
-                  <td className="p-3">{formatarDataBR(item.dataPrazo)}</td>
-                  <td className="p-3">{item.acesso || "-"}</td>
-                  <td className="p-3">
-                    {(() => {
-                      const meta = STATUS_META[item.status];
-                      const Icon = meta.icon;
-                      return (
-                        <button
-                          type="button"
+              {paginatedItems.map((item) => {
+                const concluido = item.status === "Concluído";
+                return (
+                  <Tr key={item.id} selected={selecao.estaSelecionado(item.id)}>
+                    <Td className="w-10 pl-4">
+                      <Checkbox
+                        checked={selecao.estaSelecionado(item.id)}
+                        onCheckedChange={(v) => selecao.alternar(item.id, v === true)}
+                        aria-label={`Selecionar ${item.clienteNome}`}
+                      />
+                    </Td>
+                    <Td>
+                      <ClienteCell nome={item.clienteNome} detalhe={cnpjPorCliente.get(item.clienteId)} />
+                    </Td>
+                    <Td>
+                      <DueDate data={item.dataPrazo} resolvido={concluido} textoResolvido="próximo prazo" />
+                    </Td>
+                    <Td>
+                      <AcessoRemoto acesso={item.acesso} />
+                    </Td>
+                    <Td>
+                      <StatusChip>{item.status}</StatusChip>
+                    </Td>
+                    <Td>
+                      <RowActions>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mr-1.5 min-w-[126px]"
                           onClick={() => handleToggleAtividade(item)}
                           title={getToggleTitle(item.status)}
-                          className={cn(
-                            "flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                            "border border-transparent focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                            meta.className,
-                          )}
                         >
-                          <Icon className="h-4 w-4" />
-                          {meta.label}
-                        </button>
-                      );
-                    })()}
-                  </td>
-                  <td className="p-3">
-                    <div className="flex gap-2">
-                      {item.historicoAtividades &&
-                        item.historicoAtividades.length > 0 && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setSelectedItemHistorico(item);
-                              setHistoricoDialogOpen(true);
-                            }}
-                            title="Ver histórico de atividades"
-                          >
-                            <History className="h-4 w-4" />
-                          </Button>
-                        )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleEdit(item)}
-                      >
-                        <Edit className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => handleDelete(item.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                          {concluido ? "Desfazer conclusão" : "Marcar concluído"}
+                        </Button>
+                        <IconAction
+                          icon={History}
+                          label="Ver histórico de atividades"
+                          onClick={() => {
+                            setSelectedItemHistorico(item);
+                            setHistoricoDialogOpen(true);
+                          }}
+                        />
+                        <IconAction icon={Pencil} label="Editar" onClick={() => handleEdit(item)} />
+                        <IconAction icon={Trash2} label="Excluir" tom="perigo" onClick={() => handleDelete(item.id)} />
+                      </RowActions>
+                    </Td>
+                  </Tr>
+                );
+              })}
+              {filteredItems.length === 0 && <EmptyRow colSpan={6}>Nenhuma obrigação encontrada com esses filtros.</EmptyRow>}
             </tbody>
-          </table>
-          {filteredItems.length === 0 && (
-            <div className="p-8 text-center text-muted-foreground">
-              Nenhum Sintegra encontrado
-            </div>
-          )}
+          </ListScroll>
           <PaginationControls
             currentPage={currentPage}
             totalPages={totalPages}
@@ -874,15 +921,11 @@ export default function SintegraPage() {
             startIndex={startIndex}
             endIndex={endIndex}
             totalItems={totalItems}
-            itemLabel="registros"
+            itemLabel="obrigações"
           />
-        </div>
-        <NotificationPanel
-          isOpen={notificationsOpen}
-          onToggle={() => setNotificationsOpen(!notificationsOpen)}
-          filterBy={["sintegra"]}
-        />
-      </div>
+        </ListCard>
+      </PageContent>
+
       <HistoricoAtividadesDialog
         isOpen={historicoDialogOpen}
         onOpenChange={(open) => {
@@ -895,5 +938,37 @@ export default function SintegraPage() {
       />
       {ConfirmationDialogComponent}
     </Layout>
+  );
+}
+
+/** Separa "AnyDesk 123 456 789" em programa + ID, com botão de copiar. */
+function AcessoRemoto({ acesso }: { acesso: string }) {
+  const { toast } = useToast();
+  const texto = (acesso || "").trim();
+  if (!texto) return <span className="text-muted-foreground">—</span>;
+
+  const achado = texto.match(/\d[\d\s.-]{4,}\d/);
+  const id = achado ? achado[0].trim() : "";
+  const programa = achado
+    ? texto.slice(0, achado.index).replace(/\bID\b\s*:?/i, "").replace(/[:\-–]+\s*$/, "").trim()
+    : texto;
+
+  const copiar = async () => {
+    try {
+      await navigator.clipboard.writeText(id.replace(/\D/g, ""));
+      toast({ title: "ID copiado", description: `${programa ? programa + " " : ""}${id}` });
+    } catch {
+      toast({ title: "Não foi possível copiar o ID", variant: "destructive" });
+    }
+  };
+
+  if (!id) return <span className="text-[13px]">{texto}</span>;
+
+  return (
+    <div className="flex items-center gap-2 text-[13px]">
+      {programa && <span className="min-w-[72px] text-muted-foreground">{programa}</span>}
+      <span className="rounded bg-chip-neutral px-1.5 py-0.5 font-mono text-[13px] tabular-nums">{id}</span>
+      <IconAction icon={Copy} label="Copiar ID de acesso" onClick={copiar} className="h-7 w-7" />
+    </div>
   );
 }

@@ -1,14 +1,5 @@
-import { Search } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SegmentedTabs, type SegmentOption } from "@/components/app/SegmentedTabs";
+import { FilterDateRange, FilterSearch, FilterSelect } from "@/components/app/FilterField";
 
 export type FiltersOption = {
   value: string;
@@ -28,6 +19,8 @@ interface FiltersBarProps {
   responsavelPlaceholder?: string;
   showResponsavel?: boolean;
 
+  /** Rótulo do intervalo de datas (ex.: "Vencimento"). */
+  dateLabel?: string;
   dateStartLabel?: string;
   dateEndLabel?: string;
   dateStartValue?: string;
@@ -36,6 +29,12 @@ interface FiltersBarProps {
   onDateEndChange?: (value: string) => void;
   showDateRange?: boolean;
 
+  /** Abas de status com contagem (linha 1). */
+  tabs?: SegmentOption[];
+  tabsValue?: string;
+  onTabsChange?: (value: string) => void;
+
+  /** Status como select (quando não há abas). */
   statusLabel?: string;
   statusValue?: string;
   statusOptions?: FiltersOption[];
@@ -54,6 +53,9 @@ interface FiltersBarProps {
   showItemsPerPage?: boolean;
   itemsPerPageOptions?: number[];
 
+  /** Filtros extras na linha 2 (antes de Ordenar). */
+  extraFilters?: React.ReactNode;
+
   showClear?: boolean;
   onClear?: () => void;
   clearLabel?: string;
@@ -62,23 +64,25 @@ interface FiltersBarProps {
 export function FiltersBar({
   searchTerm = "",
   onSearchTermChange,
-  searchPlaceholder = "Buscar por cliente...",
+  searchPlaceholder = "Cliente ou CNPJ",
   showSearch = true,
 
   responsavelOptions = [],
   responsavelValue = "todos",
   onResponsavelChange,
   responsavelLabel = "Responsável",
-  responsavelPlaceholder = "Selecione o responsável",
   showResponsavel = true,
 
-  dateStartLabel = "Data Início",
-  dateEndLabel = "Data Fim",
+  dateLabel = "Vencimento",
   dateStartValue = "",
   dateEndValue = "",
   onDateStartChange,
   onDateEndChange,
   showDateRange = true,
+
+  tabs,
+  tabsValue,
+  onTabsChange,
 
   statusLabel = "Status",
   statusValue = "todos",
@@ -86,7 +90,7 @@ export function FiltersBar({
   onStatusChange,
   showStatus = false,
 
-  orderLabel = "Ordenar por",
+  orderLabel = "Ordenar",
   orderValue = "",
   orderOptions = [],
   onOrderChange,
@@ -98,166 +102,101 @@ export function FiltersBar({
   showItemsPerPage = true,
   itemsPerPageOptions = [5, 10, 20, 50, 100],
 
+  extraFilters,
+
   showClear = false,
   onClear,
-  clearLabel = "Limpar Filtros",
+  clearLabel = "Limpar filtros",
 }: FiltersBarProps) {
   const shouldShowItemsPerPage = showItemsPerPage && totalItems > 11;
+  const temAbas = !!(tabs && tabs.length && onTabsChange);
+  const responsaveis = Array.from(new Set(responsavelOptions.filter(Boolean)));
 
   return (
-    <div className="mb-4 space-y-4">
-      <div className="flex gap-4 items-end">
+    <div className="flex flex-col gap-3">
+      {(temAbas || onClear) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {temAbas ? (
+            <SegmentedTabs
+              ariaLabel="Filtrar por status"
+              options={tabs!}
+              value={tabsValue ?? tabs![0].value}
+              onChange={onTabsChange!}
+            />
+          ) : (
+            <span />
+          )}
+          {onClear && (
+            <button
+              type="button"
+              onClick={onClear}
+              disabled={!showClear}
+              className="text-[13px] text-link underline underline-offset-2 disabled:cursor-default disabled:text-muted-foreground disabled:no-underline disabled:opacity-70"
+            >
+              {clearLabel}
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
         {showSearch && (
-          <div className="flex-1 space-y-1">
-            <Label htmlFor="filtro-busca" className="text-xs text-muted-foreground">
-              Buscar
-            </Label>
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="filtro-busca"
-                placeholder={searchPlaceholder}
-                value={searchTerm}
-                onChange={(e) => onSearchTermChange?.(e.target.value)}
-                className="pl-9"
-              />
-            </div>
-          </div>
+          <FilterSearch
+            value={searchTerm}
+            onChange={(v) => onSearchTermChange?.(v)}
+            placeholder={searchPlaceholder}
+          />
         )}
 
         {showResponsavel && (
-          <div className="w-64 space-y-1">
-            <Label htmlFor="filtro-responsavel" className="text-xs text-muted-foreground">
-              {responsavelLabel}
-            </Label>
-            <Select
-              value={responsavelValue}
-              onValueChange={(value) => onResponsavelChange?.(value)}
-            >
-              <SelectTrigger id="filtro-responsavel">
-                <SelectValue placeholder={responsavelPlaceholder} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos os responsáveis</SelectItem>
-                {responsavelOptions.map((responsavel, index) => (
-                  <SelectItem
-                    key={`responsavel-${index}-${responsavel}`}
-                    value={responsavel}
-                  >
-                    {responsavel}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <FilterSelect
+            label={responsavelLabel}
+            value={responsavelValue}
+            onChange={(v) => onResponsavelChange?.(v)}
+            options={[
+              { value: "todos", label: "Todos" },
+              ...responsaveis.map((r) => ({ value: r, label: r })),
+            ]}
+          />
         )}
-      </div>
 
-      <div className="flex gap-4">
+        {showStatus && !temAbas && statusOptions.length > 0 && (
+          <FilterSelect
+            label={statusLabel}
+            value={statusValue}
+            onChange={(v) => onStatusChange?.(v)}
+            options={statusOptions}
+          />
+        )}
+
+        {extraFilters}
+
         {showDateRange && (
-          <>
-            <div className="space-y-1">
-              <Label htmlFor="filtro-data-inicio" className="text-xs text-muted-foreground">
-                {dateStartLabel}
-              </Label>
-              <Input
-                id="filtro-data-inicio"
-                type="date"
-                value={dateStartValue}
-                onChange={(e) => onDateStartChange?.(e.target.value)}
-                className="w-40"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="filtro-data-fim" className="text-xs text-muted-foreground">
-                {dateEndLabel}
-              </Label>
-              <Input
-                id="filtro-data-fim"
-                type="date"
-                value={dateEndValue}
-                onChange={(e) => onDateEndChange?.(e.target.value)}
-                className="w-40"
-              />
-            </div>
-          </>
+          <FilterDateRange
+            label={dateLabel}
+            start={dateStartValue}
+            end={dateEndValue}
+            onStartChange={(v) => onDateStartChange?.(v)}
+            onEndChange={(v) => onDateEndChange?.(v)}
+          />
         )}
 
-        {showStatus && (
-          <div className="space-y-1">
-            <Label htmlFor="filtro-status" className="text-xs text-muted-foreground">
-              {statusLabel}
-            </Label>
-            <Select
-              value={statusValue}
-              onValueChange={(value) => onStatusChange?.(value)}
-            >
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {statusOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {showOrder && (
-          <div className="space-y-1">
-            <Label htmlFor="ordenacao" className="text-xs text-muted-foreground">
-              {orderLabel}
-            </Label>
-            <Select
-              value={orderValue}
-              onValueChange={(value) => onOrderChange?.(value)}
-            >
-              <SelectTrigger id="ordenacao" className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {orderOptions.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+        {showOrder && orderOptions.length > 0 && (
+          <FilterSelect
+            label={orderLabel}
+            value={orderValue}
+            onChange={(v) => onOrderChange?.(v)}
+            options={orderOptions}
+          />
         )}
 
         {shouldShowItemsPerPage && (
-          <div className="space-y-1">
-            <Label htmlFor="items-per-page" className="text-xs text-muted-foreground">
-              Itens por página
-            </Label>
-            <Select
-              value={itemsPerPage.toString()}
-              onValueChange={(value) => onItemsPerPageChange?.(Number(value))}
-            >
-              <SelectTrigger id="items-per-page" className="w-24">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {itemsPerPageOptions.map((option) => (
-                  <SelectItem key={option} value={option.toString()}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {showClear && (
-          <div className="flex items-end">
-            <Button variant="outline" size="sm" onClick={onClear}>
-              {clearLabel}
-            </Button>
-          </div>
+          <FilterSelect
+            label="Por página"
+            value={itemsPerPage.toString()}
+            onChange={(v) => onItemsPerPageChange?.(Number(v))}
+            options={itemsPerPageOptions.map((n) => ({ value: n.toString(), label: n.toString() }))}
+          />
         )}
       </div>
     </div>

@@ -2,7 +2,7 @@
 import { NotificationView, PersistentNotification } from "@/types/notifications";
 import { useEffect, useMemo, useState } from "react";
 import { NotificationType } from "@/components/NotificationPanel";
-import { collection, getDocs, query, where, orderBy, setDoc, doc } from "@/lib/localDb";
+import { collection, getDocs, query, where, orderBy, setDoc, doc, onSnapshot } from "@/lib/localDb";
 import { db } from "@/lib/firebase";
 
 export function useNotifications(
@@ -64,6 +64,10 @@ useEffect(() => {
   useEffect(() => {
     if (!userId) return;
     fetchNotifications();
+    // Mantém o contador do sino atualizado quando notificações são criadas ou removidas
+    return onSnapshot(collection(db, "notifications"), () => {
+      fetchNotifications();
+    });
   }, [userId]);
 
   /* =========================

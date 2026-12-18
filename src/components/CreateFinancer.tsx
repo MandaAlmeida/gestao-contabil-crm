@@ -53,8 +53,8 @@ export function CreateFinancer({
     >
       <DialogTrigger asChild>
         <Button>
-          <Plus className="mr-2 h-4 w-4" />
-          Novo Registro
+          <Plus />
+          Nova mensalidade
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -63,7 +63,7 @@ export function CreateFinancer({
       >
         <DialogHeader>
           <DialogTitle>
-            {editingItem ? "Editar" : "Novo"} Registro Financeiro
+            {editingItem ? "Editar mensalidade" : "Nova mensalidade"}
           </DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">

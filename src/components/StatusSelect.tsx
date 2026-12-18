@@ -1,6 +1,7 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Certificado, Renovacao } from "@/types/crm";
 import { useToast } from "@/hooks/use-toast";
+import { tomDoStatus } from "@/components/app/StatusChip";
 
 const adicionarAno = (data?: string) => {
   const baseDate = data ? new Date(data) : new Date();
@@ -40,15 +41,16 @@ export function StatusSelect({ item, onUpdateStatus, onStatusChange, statusOptio
   };
 
   const getStatusColor = (status: string) => {
-    const colors: Record<string, string> = {
-      "Pendente": "bg-destructive/10 text-destructive",
-      "Avisado": "bg-warning/10 text-warning",
-      "Em Negociação": "bg-orange-500/10 text-orange-500",
-      "Parcelado": "bg-blue-500/10 text-blue-500",
-      "Renovado": "bg-success/10 text-success",
-      "Cancelado": "bg-muted text-muted-foreground",
+    const tom = tomDoStatus(status);
+    const classes: Record<string, string> = {
+      amber: "bg-chip-amber text-chip-amber-fg",
+      green: "bg-chip-green text-chip-green-fg",
+      red: "bg-chip-red text-chip-red-fg",
+      blue: "bg-chip-blue text-chip-blue-fg",
+      gold: "bg-chip-gold text-chip-gold-fg",
+      neutral: "bg-chip-neutral text-chip-neutral-fg",
     };
-    return colors[status] || "bg-muted/50 text-muted-foreground";
+    return classes[tom];
   };
 
   const handleStatusChange = async (item: Renovacao | Certificado, value: string) => {
@@ -121,7 +123,10 @@ export function StatusSelect({ item, onUpdateStatus, onStatusChange, statusOptio
 
   return (
     <Select value={getStatusValue(item)} onValueChange={(value) => handleStatusChange(item, value)}>
-      <SelectTrigger className={`w-48 ${getStatusColor(item.status)}`}>
+      <SelectTrigger
+        aria-label="Alterar status"
+        className={`h-7 w-auto gap-1.5 rounded border-0 px-2 text-xs font-semibold [&>svg]:h-3.5 [&>svg]:w-3.5 [&>svg]:opacity-70 ${getStatusColor(item.status)}`}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

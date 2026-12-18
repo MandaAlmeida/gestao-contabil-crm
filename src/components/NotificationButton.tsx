@@ -1,9 +1,7 @@
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Bell } from "lucide-react";
 import { NotificationType } from "./NotificationPanel";
-import { useAuth } from "@/contexts/AuthContext";
 import { useNotificationContext } from "@/contexts/NotificationContext";
+import { cn } from "@/lib/utils";
 
 interface NotificationButtonProps {
   onClick: () => void;
@@ -11,61 +9,32 @@ interface NotificationButtonProps {
   filterBy?: NotificationType[];
 }
 
-export function NotificationButton({
-  onClick,
-  className = "",
-  filterBy = ["all"],
-}: NotificationButtonProps) {
+/** Sino da barra superior com contador vermelho. */
+export function NotificationButton({ onClick, className = "", filterBy = ["all"] }: NotificationButtonProps) {
+  const { notifications } = useNotificationContext();
 
-
-  const {
-    notifications,
-    unreadCount,
-    hasUnread,
-  } = useNotificationContext();
-
-  // Aplica filtro por tipo igual ao painel
-  const filteredNotifications =
+  const filtradas =
     filterBy && filterBy.length && !filterBy.includes("all")
-      ? notifications.filter((n) => filterBy.includes(n.type))
+      ? notifications.filter((n: { type: NotificationType }) => filterBy.includes(n.type))
       : notifications;
-
-  const count = filteredNotifications.length;
-  const hasFilteredUnread = count > 0;
+  const count = filtradas.length;
 
   return (
-    <Button
+    <button
+      type="button"
       onClick={onClick}
-      size="icon"
-      variant="default"
-      className={`relative ${className}`}
-    >
-      <Bell
-        className={`h-5 w-5 transition ${
-          hasFilteredUnread ? "animate-pulse" : ""
-        }`}
-      />
-
-      {count > 0 && (
-        <Badge
-          variant="destructive"
-          className="
-            absolute 
-            -top-2 
-            -right-2 
-            h-6 
-            min-w-[24px] 
-            px-1 
-            flex 
-            items-center 
-            justify-center 
-            text-xs
-            rounded-full
-          "
-        >
-          {count > 99 ? "99+" : count}
-        </Badge>
+      aria-label={count > 0 ? `Notificações: ${count} pendentes` : "Notificações"}
+      className={cn(
+        "relative flex h-9 w-9 items-center justify-center rounded-md border border-input bg-card text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        className,
       )}
-    </Button>
+    >
+      <Bell className="h-[17px] w-[17px]" strokeWidth={1.8} />
+      {count > 0 && (
+        <span className="absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-destructive px-1 text-[11px] font-bold tabular-nums text-white">
+          {count > 99 ? "99+" : count}
+        </span>
+      )}
+    </button>
   );
 }
