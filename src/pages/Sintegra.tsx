@@ -558,7 +558,11 @@ export default function SintegraPage() {
   } = usePagination(itemsOrdenados, 10);
 
   useFiltroDaRota((filtro) => {
-    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.busca !== undefined) {
+      // Vinda da busca: limpa os outros filtros para o resultado não ficar escondido
+      setSearchResponsavel("todos"); setFiltroDataInicio(""); setFiltroDataFim(""); setFiltroStatus("todos");
+      setSearchTerm(filtro.busca);
+    }
     if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
   });
 

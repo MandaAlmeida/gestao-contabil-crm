@@ -626,7 +626,11 @@ export default function DespesasPage() {
   };
 
   useFiltroDaRota((filtro) => {
-    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.busca !== undefined) {
+      // Vinda da busca: limpa os outros filtros para o resultado não ficar escondido
+      setFiltroTipo("todas"); setFiltroDataInicio(""); setFiltroDataFim(""); setFiltroStatus("todos");
+      setSearchTerm(filtro.busca);
+    }
   });
 
   const contagemStatus = useMemo(() => {

@@ -675,7 +675,11 @@ export default function FinanceiroPage() {
   const statusOpcoes: Financeiro["status"][] = ["Pendente", "Pago", "Vencido"];
 
   useFiltroDaRota((filtro) => {
-    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.busca !== undefined) {
+      // Vinda da busca: limpa os outros filtros para o resultado não ficar escondido
+      setSearchResponsavel("todos"); setFiltroDataInicio(""); setFiltroDataFim(""); setFiltroStatus("todos"); setFiltroForma("todas");
+      setSearchTerm(filtro.busca);
+    }
     if (filtro.statusFilter && statusOpcoes.includes(filtro.statusFilter as Financeiro["status"])) {
       setFiltroStatus(filtro.statusFilter as Financeiro["status"]);
     }

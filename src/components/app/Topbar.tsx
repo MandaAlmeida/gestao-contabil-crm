@@ -1,5 +1,5 @@
 import { useLocation } from "react-router-dom";
-import { Menu, PanelLeft } from "lucide-react";
+import { FlaskConical, Menu, PanelLeft } from "lucide-react";
 import { localizarRota } from "@/lib/navegacao";
 import { isAmbienteTeste } from "@/components/AmbienteTesteBanner";
 import { NotificationButton } from "@/components/NotificationButton";
@@ -50,10 +50,11 @@ export function Topbar({ onToggleSidebar, onOpenMobileMenu, onOpenNotifications,
         <GlobalSearch />
         {isAmbienteTeste && (
           <span
-            className="hidden whitespace-nowrap rounded-md bg-chip-amber px-2 py-1 text-xs font-semibold text-chip-amber-fg sm:inline"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-chip-amber px-2 py-1 text-xs font-semibold text-chip-amber-fg"
             title="Sem banco de dados e sem login: tudo fica salvo apenas neste navegador"
           >
-            Ambiente de teste
+            <FlaskConical className="h-3.5 w-3.5 sm:hidden" aria-hidden="true" />
+            <span className="sr-only sm:not-sr-only">Ambiente de teste</span>
           </span>
         )}
         <NotificationButton onClick={onOpenNotifications} />

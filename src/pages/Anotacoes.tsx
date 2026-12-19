@@ -84,9 +84,15 @@ export default function Anotacoes() {
   const [busca, setBusca] = useState("");
   const [estado, setEstado] = useState<EstadoSalvamento>("salvo");
 
-  const temporizador = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const criando = useRef<Promise<string> | null>(null);
+  // Tudo indexado pela chave estável da nota (o id do rascunho, ou o id real se nunca foi rascunho)
+  const temporizadores = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const pendentes = useRef(new Map<string, Nota>());
+  const excluidas = useRef(new Set<string>());
+  // Criações em andamento, por id de rascunho
+  const criando = useRef(new Map<string, Promise<string>>());
   const idsReais = useRef(new Map<string, string>());
+  const notasRef = useRef(notas);
+  notasRef.current = notas;
 
   useEffect(() => {
     async function fetchNotas() {
@@ -104,16 +110,21 @@ export default function Anotacoes() {
     fetchNotas();
   }, [user]);
 
-  // Ao sair da página, grava na hora o que ainda estiver aguardando
-  const pendente = useRef<Nota | null>(null);
+  // Ao sair da página ou fechar a aba, grava na hora o que ainda estiver aguardando
   const persistirRef = useRef<(nota: Nota) => Promise<void>>();
-  useEffect(
-    () => () => {
-      if (temporizador.current) clearTimeout(temporizador.current);
-      if (pendente.current) persistirRef.current?.(pendente.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    const salvarPendentes = () => {
+      for (const t of temporizadores.current.values()) clearTimeout(t);
+      temporizadores.current.clear();
+      const lista = [...pendentes.current.values()];
+      lista.forEach((nota) => persistirRef.current?.(nota));
+    };
+    window.addEventListener("pagehide", salvarPendentes);
+    return () => {
+      window.removeEventListener("pagehide", salvarPendentes);
+      salvarPendentes();
+    };
+  }, []);
 
   /** Chave estável do editor: não muda quando o rascunho ganha o id definitivo. */
   const chaveEditor = (id: string) => {
@@ -132,7 +143,9 @@ export default function Anotacoes() {
   /** Grava a nota: cria no banco na primeira vez que tiver título ou texto; depois só atualiza. */
   const persistir = async (nota: Nota) => {
     if (!user) return;
-    if (pendente.current?.id === nota.id) pendente.current = null;
+    const chave = chaveEditor(nota.id);
+    if (excluidas.current.has(chave)) return;
+    if (pendentes.current.get(chave) === nota) pendentes.current.delete(chave);
     try {
       setEstado("salvando");
       const dados = {
@@ -151,20 +164,37 @@ export default function Anotacoes() {
             setEstado("salvo");
             return;
           }
-          if (!criando.current) {
-            criando.current = criarAnotacao(dados, user.uid);
+          const emAndamento = criando.current.get(nota.id);
+          if (emAndamento) {
+            // Outra gravação já está criando esta nota: espera e grava a versão mais nova por cima
+            const novoId = await emAndamento;
+            if (excluidas.current.has(chave)) return;
+            await atualizarAnotacao(novoId, dados);
+          } else {
+            const promessa = criarAnotacao(dados, user.uid);
+            criando.current.set(nota.id, promessa);
+            let novoId: string;
+            try {
+              novoId = await promessa;
+            } finally {
+              criando.current.delete(nota.id);
+            }
+            idsReais.current.set(nota.id, novoId);
+            if (excluidas.current.has(chave)) {
+              // Foi excluída enquanto era criada
+              await deletarAnotacao(novoId);
+              return;
+            }
+            setNotas((prev) => prev.map((n) => (n.id === nota.id ? { ...n, id: novoId } : n)));
+            setSelecionadaId((atual) => (atual === nota.id ? novoId : atual));
           }
-          const novoId = await criando.current;
-          criando.current = null;
-          idsReais.current.set(nota.id, novoId);
-          setNotas((prev) => prev.map((n) => (n.id === nota.id ? { ...n, id: novoId } : n)));
-          setSelecionadaId((atual) => (atual === nota.id ? novoId : atual));
         }
       } else {
         await atualizarAnotacao(nota.id, dados);
       }
       setEstado("salvo");
     } catch (error) {
+      if (excluidas.current.has(chave)) return;
       console.error("Erro ao salvar anotação:", error);
       setEstado("erro");
     }
@@ -177,9 +207,17 @@ export default function Anotacoes() {
     const atualizada = { ...notaSelecionada, ...mudancas };
     setNotas((prev) => prev.map((n) => (n.id === atualizada.id ? atualizada : n)));
     setEstado("pendente");
-    pendente.current = atualizada;
-    if (temporizador.current) clearTimeout(temporizador.current);
-    temporizador.current = setTimeout(() => persistir(atualizada), 700);
+    const chave = chaveEditor(atualizada.id);
+    pendentes.current.set(chave, atualizada);
+    const anterior = temporizadores.current.get(chave);
+    if (anterior) clearTimeout(anterior);
+    temporizadores.current.set(
+      chave,
+      setTimeout(() => {
+        temporizadores.current.delete(chave);
+        persistir(atualizada);
+      }, 700),
+    );
   };
 
   const novaNota = () => {
@@ -204,16 +242,24 @@ export default function Anotacoes() {
       "Excluir anotação",
       `Tem certeza que deseja excluir "${alvo.titulo || "Sem título"}"? Esta ação não pode ser desfeita.`,
       async () => {
+        const chave = chaveEditor(alvo.id);
+        excluidas.current.add(chave);
+        const temporizador = temporizadores.current.get(chave);
+        if (temporizador) clearTimeout(temporizador);
+        temporizadores.current.delete(chave);
+        pendentes.current.delete(chave);
         try {
-          if (temporizador.current) clearTimeout(temporizador.current);
-          const idReal = alvo.id.startsWith(PREFIXO_RASCUNHO) ? idsReais.current.get(alvo.id) : alvo.id;
+          const ehRascunho = chave.startsWith(PREFIXO_RASCUNHO);
+          // Se a criação ainda estiver em andamento, quem cria apaga ao terminar (ver persistir)
+          const idReal = ehRascunho ? idsReais.current.get(chave) : chave;
           if (idReal) await deletarAnotacao(idReal);
-          const restantes = notas.filter((n) => n.id !== alvo.id);
-          setNotas(restantes);
+          const restantes = notasRef.current.filter((n) => chaveEditor(n.id) !== chave);
+          setNotas((prev) => prev.filter((n) => chaveEditor(n.id) !== chave));
           setSelecionadaId(restantes[0]?.id ?? null);
           setEstado("salvo");
           toast({ title: "Anotação excluída" });
         } catch (error) {
+          excluidas.current.delete(chave);
           console.error("Erro ao excluir anotação:", error);
           toast({ title: "Erro ao excluir anotação", variant: "destructive" });
         }

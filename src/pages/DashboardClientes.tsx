@@ -144,11 +144,11 @@ export default function DashboardClientes() {
     { recebidas: 0, aReceber: 0, emAberto: 0 },
   );
 
-  const financeirosEmAberto = financeirosNormalizados.filter((f) => f.status !== "Pago").length;
+  const financeirosEmAberto = financeirosFiltrados.filter((f) => f.status !== "Pago").length;
 
-  const totalRecebidos = financeirosNormalizados.filter((f) => f.status === "Pago").length;
-  const totalAVencer = financeirosNormalizados.filter((f) => f.status === "Pendente").length;
-  const totalVencidos = financeirosNormalizados.filter((f) => f.status === "Vencido").length;
+  const totalRecebidos = financeirosFiltrados.filter((f) => f.status === "Pago").length;
+  const totalAVencer = financeirosFiltrados.filter((f) => f.status === "Pendente").length;
+  const totalVencidos = financeirosFiltrados.filter((f) => f.status === "Vencido").length;
 
   // A receber no mês corrente: mensalidades e serviços em aberto com vencimento neste mês
   const mesAtual = hojeISO().slice(0, 7);

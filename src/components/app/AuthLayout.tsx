@@ -1,4 +1,5 @@
-import { Check } from "lucide-react";
+import { Check, FlaskConical } from "lucide-react";
+import { isAmbienteTeste } from "@/components/AmbienteTesteBanner";
 
 const DESTAQUES = [
   "Mensalidades, serviços e renovações com baixa em um clique",
@@ -41,6 +42,12 @@ export function AuthLayout({
       <main className="flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-[400px]">
           <img src="/logo.png" alt="Gold Tech Sistemas" className="mx-auto mb-8 h-auto w-[148px] rounded-md bg-sidebar p-2 lg:hidden" />
+          {isAmbienteTeste && (
+            <p className="mb-4 flex items-start gap-2 rounded-md bg-chip-amber px-3 py-2 text-xs font-medium text-chip-amber-fg">
+              <FlaskConical className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Ambiente de teste: sem banco de dados, tudo fica salvo apenas neste navegador.
+            </p>
+          )}
           <div className="rounded-lg border bg-card p-7">
             <h2 className="text-xl font-bold tracking-tight">{titulo}</h2>
             <p className="mb-6 mt-1 text-[13px] text-muted-foreground">{descricao}</p>

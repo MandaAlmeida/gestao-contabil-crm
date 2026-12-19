@@ -808,7 +808,11 @@ const handleEditHistorico = async (renovacaoItem: Renovacao, historicoId: string
   };
 
   useFiltroDaRota((filtro) => {
-    if (filtro.busca !== undefined) setSearchTerm(filtro.busca);
+    if (filtro.busca !== undefined) {
+      // Vinda da busca: limpa os outros filtros para o resultado não ficar escondido
+      setSearchResponsavel("todos"); setFiltroDataInicio(""); setFiltroDataFim(""); setFiltroStatus("todos");
+      setSearchTerm(filtro.busca);
+    }
     if (filtro.responsavelFilter) setSearchResponsavel(filtro.responsavelFilter);
     if (filtro.statusFilter) setFiltroStatus(filtro.statusFilter as Renovacao["status"]);
   });
