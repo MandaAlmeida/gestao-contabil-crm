@@ -1,25 +1,9 @@
 import { useState, useEffect } from "react";
 import { Layout } from "@/components/Layout";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import {
-  Bell,
-  Shield,
-  Globe,
-  Loader2,
-  Mail,
-  Lock,
-  Save,
-} from "lucide-react";
-import { Separator } from "@/components/ui/separator";
+import { Loader2, Mail, Lock, Save } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/contexts/AuthContext";
 import { getUsuarioByEmail, updateUsuario } from "@/lib/firestore/usuarios";
@@ -31,7 +15,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { useTheme } from "next-themes";
+import { cn } from "@/lib/utils";
+import { PageContent, PageHeader } from "@/components/app/PageHeader";
+import { SegmentedTabs } from "@/components/app/SegmentedTabs";
+
+type AbaConfig = "perfil" | "preferencias" | "notificacoes" | "seguranca";
 
 export default function Configuracoes() {
   const { user, updateUserProfile, updateUserEmail, updateUserPassword } =
@@ -63,6 +52,8 @@ export default function Configuracoes() {
   const [notificacoesPagamentos, setNotificacoesPagamentos] = useState(true);
   const [notificacoesClientes, setNotificacoesClientes] = useState(false);
   const [usuarioId, setUsuarioId] = useState<string | null>(null);
+  const [aba, setAba] = useState<AbaConfig>("perfil");
+  const { resolvedTheme, setTheme } = useTheme();
 
 
   // Carregar dados do usuário
@@ -273,7 +264,7 @@ export default function Configuracoes() {
   if (loadingProfile) {
     return (
       <Layout>
-        <div className="container mx-auto p-6 flex items-center justify-center min-h-[400px]">
+        <div className="flex min-h-[400px] items-center justify-center p-6">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
       </Layout>
@@ -360,302 +351,199 @@ const handleSaveNotificationPreferences = async (
 };
 
 
+  const abas: { valor: AbaConfig; rotulo: string }[] = [
+    { valor: "perfil", rotulo: "Perfil" },
+    { valor: "preferencias", rotulo: "Preferências" },
+    { valor: "notificacoes", rotulo: "Notificações" },
+    { valor: "seguranca", rotulo: "Segurança" },
+  ];
+
   return (
     <Layout>
-      <div className="container mx-auto p-6 space-y-6 ">
-        <div className="grid gap-5">
-          {/* Perfil do Usuário */}
-          <Card className="border shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="pb-4">
-              <CardTitle className="text-xl mb-1">Perfil do Usuário</CardTitle>
-              <CardDescription>
-                Atualize suas informações pessoais
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="flex items-center gap-4 mb-6">
-                <Avatar className="h-20 w-20 border-2 border-background shadow-md">
-                  <AvatarFallback className="text-xl font-semibold bg-gradient-to-br from-primary to-primary/60 text-primary-foreground">
-                    {nome ? getInitials(nome) : "U"}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="text-start">
-                  <Label className="text-sm text-muted-foreground">Email</Label>
-                  <p className="text-sm font-medium">{email}</p>
+      <PageContent>
+        <PageHeader title="Configurações" subtitle="Seu perfil, preferências do sistema e segurança da conta" />
+
+        <div role="tablist" aria-label="Seções das configurações" className="flex gap-6 overflow-x-auto border-b">
+          {abas.map((a) => {
+            const ativa = aba === a.valor;
+            return (
+              <button
+                key={a.valor}
+                type="button"
+                role="tab"
+                id={`aba-${a.valor}`}
+                aria-selected={ativa}
+                aria-controls={`painel-${a.valor}`}
+                onClick={() => setAba(a.valor)}
+                className={cn(
+                  "-mb-px whitespace-nowrap border-b-2 px-0.5 pb-2.5 pt-1 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  ativa ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {a.rotulo}
+              </button>
+            );
+          })}
+        </div>
+
+        <div role="tabpanel" id={`painel-${aba}`} aria-labelledby={`aba-${aba}`} className="flex flex-col gap-8 pt-2">
+          {aba === "perfil" && (
+            <SecaoConfig titulo="Perfil" descricao="Seu nome e contato aparecem como responsável nos clientes e nas tarefas.">
+              <div className="flex items-center gap-4 border-b px-5 py-4">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-14 w-14 items-center justify-center rounded-lg bg-primary text-lg font-bold text-primary-foreground"
+                >
+                  {nome ? getInitials(nome) : "U"}
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-[15px] font-bold">{nome || "Usuário"}</div>
+                  <div className="truncate text-[13px] text-muted-foreground">{email}</div>
                 </div>
               </div>
-
-              <form onSubmit={handleUpdateProfile} className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="nome" className="text-sm font-medium">
-                    Nome Completo *
-                  </Label>
-                  <Input
-                    id="nome"
-                    value={nome}
-                    onChange={(e) => setNome(e.target.value)}
-                    placeholder="Seu nome completo"
-                    required
-                  />
+              <form onSubmit={handleUpdateProfile} className="grid gap-4 px-5 py-5 sm:grid-cols-2">
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="nome">Nome completo *</Label>
+                  <Input id="nome" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Seu nome completo" autoComplete="name" required />
                 </div>
-
                 <div className="space-y-2">
-                  <Label htmlFor="telefone" className="text-sm font-medium">
-                    Telefone
-                  </Label>
+                  <Label htmlFor="telefone">Telefone</Label>
                   <Input
                     id="telefone"
+                    type="tel"
                     value={telefone}
                     onChange={(e) => setTelefone(e.target.value)}
                     placeholder="(00) 00000-0000"
+                    autoComplete="tel"
                   />
                 </div>
-
                 <div className="space-y-2">
-                  <Label
-                    htmlFor="data-nascimento"
-                    className="text-sm font-medium"
-                  >
-                    Data de Nascimento
-                  </Label>
-                  <div className="relative">
-                    <Input
-                      id="data-nascimento"
-                      type="date"
-                      value={dataNascimento}
-                      onChange={(e) => setDataNascimento(e.target.value)}
-                      className="pr-10"
-                    />
-                  </div>
+                  <Label htmlFor="data-nascimento">Data de nascimento</Label>
+                  <Input id="data-nascimento" type="date" value={dataNascimento} onChange={(e) => setDataNascimento(e.target.value)} />
                 </div>
-
-                <div className="flex justify-start pt-4">
+                <div className="flex justify-end border-t pt-4 sm:col-span-2">
                   <Button type="submit" disabled={loading}>
-                    {loading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Salvando...
-                      </>
-                    ) : (
-                      <>
-                        <Save className="mr-2 h-4 w-4" />
-                        Salvar Perfil
-                      </>
-                    )}
+                    {loading ? <Loader2 className="animate-spin" /> : <Save />}
+                    {loading ? "Salvando…" : "Salvar perfil"}
                   </Button>
                 </div>
               </form>
-            </CardContent>
-          </Card>
+            </SecaoConfig>
+          )}
 
-          {/* Preferências */}
-          <Card className="border shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2.5">
-                <Globe className="h-5 w-5 text-gray-500" />
-                <div>
-                  <CardTitle className="text-lg">Preferências</CardTitle>
-                  <CardDescription className="text-sm">
-                    Configure suas preferências gerais
-                  </CardDescription>
+          {aba === "preferencias" && (
+            <>
+              <SecaoConfig titulo="Aparência" descricao="Escolha entre o tema claro e o escuro. A escolha fica salva neste navegador.">
+                <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                  <div>
+                    <div className="text-[13px] font-semibold">Tema</div>
+                    <p className="text-xs text-muted-foreground">Claro é o padrão do sistema</p>
+                  </div>
+                  <SegmentedTabs
+                    ariaLabel="Tema"
+                    options={[
+                      { value: "light", label: "Claro" },
+                      { value: "dark", label: "Escuro" },
+                    ]}
+                    value={resolvedTheme === "dark" ? "dark" : "light"}
+                    onChange={(v) => setTheme(v)}
+                  />
                 </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between p-3 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors">
-                <div className="space-y-0.5 flex-1">
-                  <Label
-                    htmlFor="notificacoes-email"
-                    className="text-sm font-medium cursor-pointer"
-                  >
-                    Notificações por E-mail
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Receba notificações importantes por e-mail
-                  </p>
-                </div>
-                <Switch
+              </SecaoConfig>
+              <SecaoConfig titulo="E-mail" descricao="Avisos importantes também podem chegar na sua caixa de entrada.">
+                <LinhaInterruptor
                   id="notificacoes-email"
-                  checked={notificacoesEmail}
-                  onCheckedChange={(checked) =>
-                    handleNotificationChange("email", checked)
-                  }
-                  disabled={loading}
+                  titulo="Notificações por e-mail"
+                  descricao="Receba notificações importantes por e-mail"
+                  marcado={notificacoesEmail}
+                  desativado={loading}
+                  onChange={(checked) => handleNotificationChange("email", checked)}
                 />
-              </div>
-              <Separator />
-            </CardContent>
-          </Card>
+              </SecaoConfig>
+            </>
+          )}
 
-          {/* Notificações */}
-          <Card className="border shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2.5">
-                <Bell className="h-5 w-5 text-gray-500" />
-                <div>
-                  <CardTitle className="text-lg">Notificações</CardTitle>
-                  <CardDescription className="text-sm">
-                    Configure quais notificações você deseja receber
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="flex items-center justify-between p-3 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors">
-                <div className="space-y-0.5 flex-1">
-                  <Label
-                    htmlFor="renovacoes"
-                    className="text-sm font-medium cursor-pointer"
-                  >
-                    Renovações
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Notificações sobre renovações de certificados
-                  </p>
-                </div>
-                <Switch
-                  id="renovacoes"
-                  checked={notificacoesRenovacoes}
-                  onCheckedChange={(checked) =>
-                    handleNotificationChange("renovacoes", checked)
-                  }
-                  disabled={loading}
-                />
-              </div>
-              <Separator />
-              <div className="flex items-center justify-between p-3 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors">
-                <div className="space-y-0.5 flex-1">
-                  <Label
-                    htmlFor="pagamentos"
-                    className="text-sm font-medium cursor-pointer"
-                  >
-                    Pagamentos
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Notificações sobre pagamentos e recebimentos
-                  </p>
-                </div>
-                <Switch
-                  id="pagamentos"
-                  checked={notificacoesPagamentos}
-                  onCheckedChange={(checked) =>
-                    handleNotificationChange("pagamentos", checked)
-                  }
-                  disabled={loading}
-                />
-              </div>
-              <Separator />
-              <div className="flex items-center justify-between p-3 rounded-md bg-muted/30 hover:bg-muted/50 transition-colors">
-                <div className="space-y-0.5 flex-1">
-                  <Label
-                    htmlFor="clientes"
-                    className="text-sm font-medium cursor-pointer"
-                  >
-                    Novos Clientes
-                  </Label>
-                  <p className="text-xs text-muted-foreground">
-                    Notificações sobre novos clientes cadastrados
-                  </p>
-                </div>
-                <Switch
-                  id="clientes"
-                  checked={notificacoesClientes}
-                  onCheckedChange={(checked) =>
-                    handleNotificationChange("clientes", checked)
-                  }
-                  disabled={loading}
-                />
-              </div>
-            </CardContent>
-          </Card>
+          {aba === "notificacoes" && (
+            <SecaoConfig titulo="Notificações" descricao="Escolha o que aparece no sino de notificações. As alterações são salvas na hora.">
+              <LinhaInterruptor
+                id="renovacoes"
+                titulo="Renovações"
+                descricao="Notificações sobre renovações de certificados"
+                marcado={notificacoesRenovacoes}
+                desativado={loading}
+                onChange={(checked) => handleNotificationChange("renovacoes", checked)}
+              />
+              <LinhaInterruptor
+                id="pagamentos"
+                titulo="Pagamentos"
+                descricao="Notificações sobre pagamentos e recebimentos"
+                marcado={notificacoesPagamentos}
+                desativado={loading}
+                onChange={(checked) => handleNotificationChange("pagamentos", checked)}
+              />
+              <LinhaInterruptor
+                id="clientes"
+                titulo="Novos clientes"
+                descricao="Notificações sobre novos clientes cadastrados"
+                marcado={notificacoesClientes}
+                desativado={loading}
+                onChange={(checked) => handleNotificationChange("clientes", checked)}
+              />
+            </SecaoConfig>
+          )}
 
-          {/* Segurança */}
-          <Card className="border shadow-md hover:shadow-lg transition-shadow border-red-500/20">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-2.5">
-                <Shield className="h-5 w-5 text-gray-500" />
-                <div>
-                  <CardTitle className="text-lg">Segurança</CardTitle>
-                  <CardDescription className="text-sm">
-                    Gerencie a segurança da sua conta
-                  </CardDescription>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="p-3 rounded-md bg-muted/30 border border-border">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Lock className="h-4 w-4 text-muted-foreground" />
-                      <Label className="text-sm font-medium">
-                        Senha da Conta
-                      </Label>
-                    </div>
-                    <p className="text-xs text-muted-foreground pl-6">
-                      Altere sua senha periodicamente para manter sua conta
-                      segura
-                    </p>
+          {aba === "seguranca" && (
+            <SecaoConfig titulo="Segurança" descricao="Mantenha a senha e o e-mail de acesso atualizados.">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+                <div className="flex items-start gap-3">
+                  <Lock className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <div className="text-[13px] font-semibold">Senha da conta</div>
+                    <p className="text-xs text-muted-foreground">Altere sua senha periodicamente para manter sua conta segura</p>
                   </div>
-                  <Button
-                    onClick={() => setShowPasswordDialog(true)}
-                    variant="outline"
-                    size="sm"
-                    className="ml-4"
-                  >
-                    <Lock className="mr-1.5 h-3.5 w-3.5" />
-                    Alterar Senha
-                  </Button>
                 </div>
+                <Button onClick={() => setShowPasswordDialog(true)} variant="outline" size="sm">
+                  Alterar senha
+                </Button>
               </div>
-              <Separator />
-              <div className="p-3 rounded-md bg-muted/30 border border-border">
-                <div className="flex items-center justify-between">
-                  <div className="space-y-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-muted-foreground" />
-                      <Label className="text-sm font-medium">
-                        Email da Conta
-                      </Label>
-                    </div>
-                    <p className="text-xs text-muted-foreground pl-6">
-                      Atualize o email associado à sua conta
-                    </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="flex items-start gap-3">
+                  <Mail className="mt-0.5 h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <div className="text-[13px] font-semibold">E-mail da conta</div>
+                    <p className="text-xs text-muted-foreground">{email || "Atualize o e-mail associado à sua conta"}</p>
                   </div>
-                  <Button
-                    onClick={() => {
-                      if (user && !user.emailVerified) {
-                        toast({
-                          title: "Email não verificado",
-                          description:
-                            "Por favor, verifique seu email atual antes de alterá-lo.",
-                          variant: "destructive",
-                        });
-                      } else {
-                        setShowEmailDialog(true);
-                      }
-                    }}
-                    variant="outline"
-                    size="sm"
-                    className="ml-4"
-                  >
-                    <Mail className="mr-1.5 h-3.5 w-3.5" />
-                    Alterar Email
-                  </Button>
                 </div>
+                <Button
+                  onClick={() => {
+                    if (user && !user.emailVerified) {
+                      toast({
+                        title: "Email não verificado",
+                        description: "Por favor, verifique seu email atual antes de alterá-lo.",
+                        variant: "destructive",
+                      });
+                    } else {
+                      setShowEmailDialog(true);
+                    }
+                  }}
+                  variant="outline"
+                  size="sm"
+                >
+                  Alterar e-mail
+                </Button>
               </div>
-            </CardContent>
-          </Card>
+            </SecaoConfig>
+          )}
         </div>
-      </div>
+      </PageContent>
 
       {/* Dialog para alterar senha */}
       <Dialog open={showPasswordDialog} onOpenChange={setShowPasswordDialog}>
         <DialogContent className="sm:max-w-[450px]" onCloseAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <div className="flex items-center gap-2 mb-1">
-              <div className="p-1.5 rounded-md bg-red-500/10">
-                <Lock className="h-4 w-4 text-red-500" />
+              <div className="rounded-md bg-chip-neutral p-1.5">
+                <Lock className="h-4 w-4 text-chip-neutral-fg" />
               </div>
               <DialogTitle className="text-lg">Alterar Senha</DialogTitle>
             </div>
@@ -742,8 +630,8 @@ const handleSaveNotificationPreferences = async (
         <DialogContent className="sm:max-w-[450px]" onCloseAutoFocus={e => e.preventDefault()}>
           <DialogHeader>
             <div className="flex items-center gap-2 mb-1">
-              <div className="p-1.5 rounded-md bg-blue-500/10">
-                <Mail className="h-4 w-4 text-blue-500" />
+              <div className="rounded-md bg-chip-neutral p-1.5">
+                <Mail className="h-4 w-4 text-chip-neutral-fg" />
               </div>
               <DialogTitle className="text-lg">Alterar E-mail</DialogTitle>
             </div>
@@ -809,5 +697,51 @@ const handleSaveNotificationPreferences = async (
         </DialogContent>
       </Dialog>
     </Layout>
+  );
+}
+
+
+function SecaoConfig({ titulo, descricao, children }: { titulo: string; descricao: string; children: React.ReactNode }) {
+  return (
+    <section className="grid gap-4 md:grid-cols-[240px_minmax(0,1fr)] md:gap-8">
+      <div>
+        <h2 className="text-[15px] font-bold">{titulo}</h2>
+        <p className="mt-1 text-[13px] text-muted-foreground">{descricao}</p>
+      </div>
+      <div className="max-w-2xl overflow-hidden rounded-lg border bg-card">{children}</div>
+    </section>
+  );
+}
+
+function LinhaInterruptor({
+  id,
+  titulo,
+  descricao,
+  marcado,
+  desativado,
+  onChange,
+}: {
+  id: string;
+  titulo: string;
+  descricao: string;
+  marcado: boolean;
+  desativado?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 border-b px-5 py-4 last:border-b-0">
+      <div className="min-w-0">
+        <Label htmlFor={id} className="cursor-pointer">
+          {titulo}
+        </Label>
+        <p className="text-xs text-muted-foreground">{descricao}</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2.5">
+        <span className={cn("text-xs font-semibold", marcado ? "text-chip-green-fg" : "text-muted-foreground")}>
+          {marcado ? "Ativado" : "Desativado"}
+        </span>
+        <Switch id={id} checked={marcado} onCheckedChange={onChange} disabled={desativado} />
+      </div>
+    </div>
   );
 }

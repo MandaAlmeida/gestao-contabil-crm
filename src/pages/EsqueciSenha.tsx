@@ -3,11 +3,11 @@ import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { Mail, ArrowLeft } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { CustomAlert } from "@/components/CustomAlert";
+import { AuthLayout } from "@/components/app/AuthLayout";
 
 export default function EsqueciSenha() {
   const [email, setEmail] = useState("");
@@ -57,75 +57,56 @@ export default function EsqueciSenha() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="space-y-1">
-          <div className="flex items-center justify-center mb-4">
-            <div className="rounded-full bg-primary p-3">
-              <Mail className="h-6 w-6 text-primary-foreground" />
-            </div>
-          </div>
-          <CardTitle className="text-2xl text-center">Recuperar Senha</CardTitle>
-          <CardDescription className="text-center">
-            Digite seu email para receber instruções de recuperação
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {success ? (
-            <div className="space-y-4">
-              <CustomAlert variant="success" title="Email enviado">
-                <p>
-                  Um email foi enviado para <strong>{email}</strong>.
-                  Verifique sua caixa de entrada e siga as instruções para redefinir sua senha.
-                </p>
-              </CustomAlert>
-              <Button asChild variant="outline" className="w-full">
-                <Link to="/login">
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  Voltar para login
-                </Link>
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <CustomAlert variant="destructive" title="Erro">
-                  {error}
-                </CustomAlert>
-              )}
-
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="seu@email.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="pl-9"
-                    required
-                    disabled={loading}
-                  />
-                </div>
-              </div>
-
-              <Button type="submit" className="w-full" disabled={loading}>
-                {loading ? "Enviando..." : "Enviar Email de Recuperação"}
-              </Button>
-
-              <div className="text-center text-sm text-muted-foreground">
-                <Link to="/login" className="text-primary hover:underline font-medium inline-flex items-center">
-                  <ArrowLeft className="mr-1 h-3 w-3" />
-                  Voltar para login
-                </Link>
-              </div>
-            </form>
+    <AuthLayout titulo="Recuperar senha" descricao="Digite seu e-mail para receber as instruções de recuperação.">
+      {success ? (
+        <div className="space-y-4">
+          <CustomAlert variant="success" title="E-mail enviado">
+            <p>
+              Um e-mail foi enviado para <strong>{email}</strong>. Verifique sua caixa de entrada e siga as instruções para
+              redefinir sua senha.
+            </p>
+          </CustomAlert>
+          <Button asChild variant="outline" className="w-full">
+            <Link to="/login">
+              <ArrowLeft />
+              Voltar para o login
+            </Link>
+          </Button>
+        </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <CustomAlert variant="destructive" title="Erro">
+              {error}
+            </CustomAlert>
           )}
-        </CardContent>
-      </Card>
-    </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="email">E-mail</Label>
+            <Input
+              id="email"
+              type="email"
+              placeholder="seu@email.com"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+              disabled={loading}
+            />
+          </div>
+
+          <Button type="submit" className="h-10 w-full" disabled={loading}>
+            {loading ? "Enviando…" : "Enviar e-mail de recuperação"}
+          </Button>
+
+          <div className="text-center">
+            <Link to="/login" className="inline-flex items-center gap-1 text-[13px] font-semibold text-link underline-offset-2 hover:underline">
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Voltar para o login
+            </Link>
+          </div>
+        </form>
+      )}
+    </AuthLayout>
   );
 }
-

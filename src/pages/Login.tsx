@@ -3,11 +3,10 @@ import { useNavigate, Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
-import { LogIn, Mail, Lock } from "lucide-react";
 import { CustomAlert } from "@/components/CustomAlert";
+import { AuthLayout } from "@/components/app/AuthLayout";
 
 export default function Login() {
   const [email, setEmail] = useState("");
@@ -32,7 +31,7 @@ export default function Login() {
       navigate("/");
     } catch (err: any) {
       let errorMessage = "Erro ao fazer login. Tente novamente.";
-      
+
       switch (err.code) {
         case "auth/user-not-found":
           errorMessage = "Usuário não encontrado.";
@@ -53,7 +52,7 @@ export default function Login() {
           errorMessage = "Erro de conexão. Verifique sua internet.";
           break;
       }
-      
+
       setError(errorMessage);
       toast({
         title: "Erro ao fazer login",
@@ -66,84 +65,51 @@ export default function Login() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="space-y-1">
-          <div className="flex items-center justify-center mb-4">
-            <div className="rounded-full bg-primary p-3">
-              <LogIn className="h-6 w-6 text-primary-foreground" />
-            </div>
+    <AuthLayout titulo="Entrar" descricao="Use o e-mail cadastrado pelo escritório.">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <CustomAlert variant="destructive" title="Erro de login">
+            {error}
+          </CustomAlert>
+        )}
+
+        <div className="space-y-2">
+          <Label htmlFor="email">E-mail</Label>
+          <Input
+            id="email"
+            type="email"
+            placeholder="seu@email.com"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            disabled={loading}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="password">Senha</Label>
+            <Link to="/esqueci-senha" className="text-[13px] font-semibold text-link underline-offset-2 hover:underline">
+              Esqueci minha senha
+            </Link>
           </div>
-          <CardTitle className="text-2xl text-center">Entrar</CardTitle>
-          <CardDescription className="text-center">
-            Digite suas credenciais para acessar o sistema
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <CustomAlert variant="destructive" title="Erro de login">
-                {error}
-              </CustomAlert>
-            )}
-            
-            <div className="space-y-2">
-              <Label htmlFor="email">Email</Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="seu@email.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-9"
-                  required
-                  disabled={loading}
-                />
-              </div>
-            </div>
+          <Input
+            id="password"
+            type="password"
+            placeholder="••••••••"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            disabled={loading}
+          />
+        </div>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password">Senha</Label>
-                <Link
-                  to="/esqueci-senha"
-                  className="text-sm text-primary hover:underline"
-                >
-                  Esqueceu a senha?
-                </Link>
-              </div>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="pl-9"
-                  required
-                  disabled={loading}
-                />
-              </div>
-            </div>
-
-            <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? "Entrando..." : "Entrar"}
-            </Button>
-
-            {/* Link para registro comentado */}
-            {/* <div className="text-center text-sm text-muted-foreground">
-              Não tem uma conta?{" "}
-              <Link to="/registro" className="text-primary hover:underline font-medium">
-                Criar conta
-              </Link>
-            </div> */}
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+        <Button type="submit" className="h-10 w-full" disabled={loading}>
+          {loading ? "Entrando…" : "Entrar"}
+        </Button>
+      </form>
+    </AuthLayout>
   );
 }
-
